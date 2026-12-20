@@ -1,0 +1,109 @@
+// Inicialização: login, trilho de navegação, rotas e alertas globais.
+(() => {
+  const { esc } = Z;
+  const NAV = [
+    { key: 'inbox', label: 'Atendimento', icon: 'inbox' },
+    { key: 'contatos', label: 'Contatos', icon: 'contacts', view: 'contacts' },
+    { key: 'crm', label: 'Funil de vendas', icon: 'crm', perm: 'crm.usar' },
+    { key: 'agenda', label: 'Agenda e follow-ups', icon: 'agenda' },
+    { key: 'campanhas', label: 'Campanhas', icon: 'campaign', view: 'campaigns', perm: 'campanhas.gerenciar' },
+    { key: 'equipe', label: 'Chat da equipe', icon: 'team', view: 'team' },
+    { key: 'painel', label: 'Painel gerencial', icon: 'dash', view: 'dashboard', perm: 'relatorios.ver' },
+    { key: 'admin', label: 'Administração', icon: 'admin', perm: 'admin.configurar' },
+  ];
+  let current = null;
+
+  function loginScreen(msg = '') {
+    Z.$('#root').innerHTML = `<div class="login"><form class="card pad" id="f" style="padding:28px">
+      <div class="brand">ZapDesk<span>Atendimento, vendas e campanhas no WhatsApp</span></div>
+      <label class="field">E-mail<input class="input" name="email" type="email" required autocomplete="username"></label>
+      <label class="field">Senha<input class="input" name="password" type="password" required autocomplete="current-password"></label>
+      <div class="err" id="err">${esc(msg)}</div>
+      <button class="btn primary" style="justify-content:center">Entrar</button></form></div>`;
+    Z.$('#f').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await Z.api('/auth/login', { body: Z.formData(e.target) });
+        Z.token = r.token; localStorage.setItem('zd_token', r.token);
+        start();
+      } catch (err) { Z.$('#err').textContent = err.message; }
+    };
+    Z.$('[name=email]').focus();
+  }
+
+  async function start() {
+    try { Z.me = await Z.api('/auth/me'); await Z.loadLookups(); } catch { return loginScreen(); }
+    Z.connect();
+    shell();
+    window.onhashchange = route;
+    route();
+    Z.presence = 'online';
+    const beat = () => Z.api('/auth/status', { body: { status: Z.presence } }).catch(() => {});
+    beat(); setInterval(beat, 60000); // batimento: mantém o atendente disponível para a distribuição
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  }
+
+  function shell() {
+    const items = NAV.filter(n => !n.perm || Z.can(n.perm));
+    Z.$('#root').innerHTML = `<div class="app">
+      <nav class="rail" aria-label="Módulos"><div class="logo">ZD</div>
+        ${items.map(n => `<a href="#/${n.key}" data-nav="${n.key}" data-tip="${n.label}" aria-label="${n.label}">${Z.icon[n.icon]}<span class="badge hidden" id="b-${n.key}"></span></a>`).join('')}
+        <div class="me stack" style="justify-items:center">
+          <button class="btn ghost sm" id="presence" title="Seu status" style="color:#fff"><span class="dot online" id="pdot"></span></button>
+          <a href="#" id="logout" data-tip="Sair" aria-label="Sair">${Z.icon.logout}</a></div>
+      </nav>
+      <main class="main" id="main"></main></div>`;
+    Z.$('#logout').onclick = async (e) => { e.preventDefault(); await Z.api('/auth/status', { body: { status: 'offline' } }).catch(() => {}); Z.logout(); };
+    const order = ['online', 'away', 'offline']; let st = 'online';
+    const label = { online: 'Disponível — recebe novos atendimentos', away: 'Ausente — não recebe novos', offline: 'Offline' };
+    Z.$('#presence').title = label[st];
+    Z.$('#presence').onclick = Z.guard(async () => {
+      st = order[(order.indexOf(st) + 1) % order.length]; Z.presence = st;
+      await Z.api('/auth/status', { body: { status: st } });
+      Z.$('#pdot').className = 'dot ' + st; Z.$('#presence').title = label[st];
+      Z.toast(label[st]);
+    });
+  }
+
+  Z.app = {
+    setBadge(key, n) { const b = Z.$('#b-' + key); if (!b) return; b.textContent = n > 99 ? '99+' : n; b.classList.toggle('hidden', !n); },
+  };
+
+  function route() {
+    const [, key = 'inbox', id] = (location.hash || '#/inbox').split('/');
+    const nav = NAV.find(n => n.key === key) || NAV[0];
+    if (nav.perm && !Z.can(nav.perm)) { location.hash = '#/inbox'; return; }
+    // Abrir outro ticket dentro da própria inbox não remonta a tela.
+    if (current?.key === nav.key && nav.key === 'inbox' && id && current.view.open) return current.view.open(+id);
+    current?.view.unmount?.();
+    Z.$$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === nav.key));
+    const view = Z.views[nav.view || nav.key];
+    const el = document.createElement('div');
+    el.style.height = '100%';
+    Z.$('#main').replaceChildren(el);
+    view.mount(el, { id });
+    current = { key: nav.key, view };
+    document.title = `${nav.label} · ZapDesk`;
+  }
+
+  function notify(title, body, hash) {
+    Z.toast(`${title}: ${body}`, 'warn', () => (location.hash = hash));
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification(title, { body }); n.onclick = () => { window.focus(); location.hash = hash; };
+    }
+  }
+
+  // Alertas globais em qualquer tela.
+  Z.on('followup:due', (f) => notify('Follow-up', `${f.title}${f.contact_name ? ' · ' + f.contact_name : ''}`, f.deal_id ? `#/crm/${f.deal_id}` : '#/agenda'));
+  Z.on('sla:breach', ({ conversationId, minutes }) => notify('Cliente esperando', `Atendimento #${conversationId} sem resposta há mais de ${minutes} min`, `#/inbox/${conversationId}`));
+  Z.on('conversation:assigned', ({ conversation, previousAssignee }) => {
+    if (conversation.assignee_id === Z.me.id && previousAssignee !== Z.me.id && current?.key !== 'inbox')
+      notify('Novo atendimento para você', conversation.contact_name || Z.phone(conversation.wa_id), `#/inbox/${conversation.id}`);
+  });
+  Z.on('message:new', ({ conversation, message }) => {
+    if (message.direction === 'in' && conversation.assignee_id === Z.me.id && (document.hidden || current?.key !== 'inbox'))
+      notify(conversation.contact_name || Z.phone(conversation.wa_id), (message.body || '[mídia]').slice(0, 80), `#/inbox/${conversation.id}`);
+  });
+
+  Z.token ? start() : loginScreen();
+})();
