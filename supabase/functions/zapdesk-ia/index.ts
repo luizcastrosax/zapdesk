@@ -7,6 +7,10 @@ const URL_ = Deno.env.get('SUPABASE_URL')!, SERVICE = Deno.env.get('SUPABASE_SER
 const MODELOS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'];
 // Cota ou pico no Google: tenta os modelos em sequência, espera e repete antes de chamar um humano.
 const ESPERAS = [0, 12_000, 25_000];
+// Tempo humano: entre a mensagem do cliente e a resposta passam de 30 a 40 s (uma pessoa lendo, pensando e digitando).
+// Se o cliente mandar outra mensagem nesse intervalo, esta resposta é descartada e a nova chamada responde tudo junto.
+const RESPOSTA_MIN = 30_000, RESPOSTA_MAX = 40_000;
+const dormir = (ms: number) => new Promise(ok => setTimeout(ok, Math.max(0, ms)));
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
 const brl = (n: number) => 'R$ ' + n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
@@ -91,6 +95,7 @@ async function passar(convId: number, motivo: string, resumo: string) {
 }
 
 async function responder(msgId: number) {
+  const inicio = Date.now(), alvo = RESPOSTA_MIN + Math.random() * (RESPOSTA_MAX - RESPOSTA_MIN);
   const [x] = await sql`select m.id, m.type, c.id conv, c.assignee_id, c.channel_id, ct.name cliente, ch.access_token, a.*, a.id agente_id, coalesce(i.estado, 'ia') estado
     from messages m join conversations c on c.id = m.conversation_id join contacts ct on ct.id = c.contact_id join channels ch on ch.id = c.channel_id
     join ia_agentes a on a.canal_id = c.channel_id and a.ativo left join ia_conversas i on i.conversation_id = c.id where m.id = ${msgId}`;
@@ -100,7 +105,7 @@ async function responder(msgId: number) {
   if (x.estado !== 'ia' || x.assignee_id) return 'com humano';
   const hist = (await sql`select id, direction, type, body, author_id from messages where conversation_id = ${conv} and direction in ('in','out') order by id desc limit 40`).reverse();
   if (hist.some((m: any) => m.direction === 'out' && m.author_id)) return 'com humano';
-  if (x.type !== 'text') { await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?'); await passar(conv, 'cliente enviou arquivo', ''); return 'arquivo'; }
+  if (x.type !== 'text') { await dormir(alvo - (Date.now() - inicio)); await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?'); await passar(conv, 'cliente enviou arquivo', ''); return 'arquivo'; }
 
   const pecas = (await sql`select nome, tabela from public.hz_pecas where jsonb_typeof(tabela::jsonb) = 'array' order by nome`) as unknown as Peca[];
   const marcos = [x.minimo, 30, 50, 100, 300].filter((v: number, i: number, a: number[]) => v <= x.max_ia && a.indexOf(v) === i);
@@ -124,8 +129,8 @@ Só cite preço de quantidade entre ${x.minimo} e ${x.max_ia}. "+ DTF" sem compl
 PASSE PARA UM HUMANO (passar_humano = true) quando o cliente: quiser fechar ou pagar; pedir desconto; tiver urgência menor que o prazo; reclamar ou estiver irritado; pedir para falar com uma pessoa; pedir mais de ${x.max_ia} peças; quiser visitar ou o endereço exato; perguntar algo que você não sabe; pedir produto sem tabela, depois que você tiver a quantidade.
 Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo (uso, peça, quantidade, data, arte, preço já informado).
 
-${hist.some((m: any) => m.direction === 'out') ? 'Você já se apresentou nesta conversa: não se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: comece se apresentando como ${x.nome}, assistente virtual da Horizontal, em uma frase curta.`}
-Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}.`;
+${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve e natural e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa tarde! Aqui é a ${x.nome}, da Horizontal 😊"), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
+Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (horário de Maceió).`;
 
   const contents: any[] = [];
   for (const m of hist as any[]) {
@@ -158,9 +163,10 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       await sql`insert into ia_conversas (conversation_id) values (${conv}) on conflict do nothing`;
       // Uma mensagem só por resposta: a Meta conta cada mensagem na cota grátis mensal.
       let final = feitas.map((f: any) => f.out).join('\n\n');
-      // A apresentação como assistente virtual é garantida aqui, não só pedida à IA.
-      if (!hist.some((m: any) => m.direction === 'out') && !/assistente virtual/i.test(final))
-        final = `Oi! Sou a ${x.nome}, assistente virtual da Horizontal.\n\n` + final.replace(/^(oi|olá|ola)[!,.]?\s+/i, '');
+      // Espera o tempo humano antes de enviar; se o cliente escreveu de novo ou a equipe assumiu, descarta.
+      await dormir(alvo - (Date.now() - inicio));
+      const [s2] = await sql`select (select max(id) from messages where conversation_id = ${conv} and direction = 'in') ult, assignee_id from conversations where id = ${conv}`;
+      if (s2.ult !== msgId || s2.assignee_id) { erro = 'descartada'; return 'descartada'; }
       await gravar(conv, 'out', final);
       if (o.passar_humano) await passar(conv, o.motivo || 'não informado', o.resumo || '');
       return 'ok';
@@ -168,6 +174,7 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
     throw new Error(erro);
   } catch (e) {
     erro = String((e as Error).message ?? e).slice(0, 300);
+    await dormir(alvo - (Date.now() - inicio));
     await gravar(conv, 'out', 'Vou chamar alguém da nossa equipe para continuar com você, tá?');
     await passar(conv, 'falha da IA', erro);
     return 'falha: ' + erro;
@@ -181,6 +188,8 @@ Deno.serve(async (req) => {
   if (!s?.value || req.headers.get('x-ia-segredo') !== s.value) return json({ ok: false }, 401);
   const { id } = await req.json().catch(() => ({}));
   if (!Number.isInteger(id)) return json({ ok: false }, 400);
-  try { return json({ ok: true, r: await responder(id) }); }
-  catch (e) { console.error(e); return json({ ok: false, erro: (e as Error).message }, 500); }
+  const tarefa = responder(id).then(r => console.log('[ia]', id, r)).catch(e => console.error('[ia]', id, e));
+  // @ts-ignore EdgeRuntime existe no Supabase Edge Runtime
+  if (typeof EdgeRuntime !== 'undefined') { EdgeRuntime.waitUntil(tarefa); return json({ ok: true, r: 'agendada' }); }
+  await tarefa; return json({ ok: true });
 });

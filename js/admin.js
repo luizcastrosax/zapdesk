@@ -251,7 +251,7 @@ Z.views.admin = (() => {
     vazio();
     const desenhar = (msgs) => {
       const fim = msgs.at(-1), humano = msgs.some(m => m.direction === 'note');
-      const espera = fim?.direction === 'in' && !humano && Date.now() - desde < 90000;
+      const t = Date.now() - desde, espera = fim?.direction === 'in' && !humano && t > 12000 && t < 90000;
       const chave = msgs.length + '|' + espera; if (chave === ultimo) return; ultimo = chave;
       box.innerHTML = msgs.map(m => m.direction === 'system' ? `<div class="msg system">${esc(m.body)}</div>`
         : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : 'Mayara (IA)'}</div><span class="txt">${esc(m.body)}</span></div>`).join('')
