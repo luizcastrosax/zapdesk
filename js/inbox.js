@@ -132,7 +132,7 @@ Z.views.inbox = (() => {
       const sep = day !== lastDay ? `<div class="daysep">${day === new Date().toLocaleDateString('pt-BR') ? 'Hoje' : day}</div>` : '';
       lastDay = day;
       if (m.direction === 'system') return sep + `<div class="msg system">${esc(m.body)} · ${Z.fmtTime(m.created_at)}</div>`;
-      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || 'Automático') : '';
+      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (String(m.wa_message_id || '').startsWith('ia.') ? 'Mayara (IA)' : 'Automático')) : '';
       return sep + `<div class="msg ${m.direction}">
         ${author ? `<div class="author">${author}</div>` : ''}${bodyHtml(m)}
         <div class="foot">${m.type === 'template' ? '<span>template</span>' : ''}<span>${Z.fmtTime(m.created_at)}</span>

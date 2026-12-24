@@ -4,7 +4,7 @@ Z.views.admin = (() => {
   const { esc } = Z;
   let root, tab = 'users';
   const TABS = { users: 'Usuários', departments: 'Equipes', channels: 'Números de WhatsApp', tags: 'Etiquetas', quick: 'Respostas rápidas',
-    templates: 'Templates', funnel: 'Funil', audit: 'Auditoria', sim: 'Simulador' };
+    templates: 'Templates', funnel: 'Funil', audit: 'Auditoria', sim: 'Simulador', ia: 'Treinar Mayara' };
   const PERM = { 'inbox.ver_todos': 'Ver todas as conversas', 'inbox.transferir': 'Transferir conversas de outros', 'contatos.editar': 'Editar e importar contatos',
     'contatos.exportar': 'Exportar contatos', 'crm.usar': 'Usar o CRM', 'crm.ver_todos': 'Ver oportunidades de todos', 'campanhas.gerenciar': 'Criar e disparar campanhas',
     'relatorios.ver': 'Ver relatórios', 'admin.configurar': 'Configurar o sistema' };
@@ -24,7 +24,7 @@ Z.views.admin = (() => {
   async function render() {
     Z.$$('[data-t]', root).forEach(b => b.classList.toggle('on', b.dataset.t === tab));
     const body = Z.$('#body', root);
-    try { await ({ users, departments, channels, tags, quick, templates, funnel, audit, sim })[tab](body); } catch (e) { Z.toast(e.message, 'err'); }
+    try { await ({ users, departments, channels, tags, quick, templates, funnel, audit, sim, ia })[tab](body); } catch (e) { Z.toast(e.message, 'err'); }
   }
 
   // ---------- Usuários ----------
@@ -229,6 +229,42 @@ Z.views.admin = (() => {
     Z.$('#go', body).onclick = Z.guard(async () => {
       const r = await Z.api('/simulate/inbound', { body: { channelId: +Z.$('#ch', body).value, name: Z.$('#nm', body).value, from: Z.$('#ph', body).value, body: Z.$('#bd', body).value } });
       Z.toast(r.conversation ? `Mensagem recebida no atendimento #${r.conversation.id}.` : 'Mensagem ignorada (contato bloqueado).', '', () => r.conversation && (location.hash = '#/inbox/' + r.conversation.id));
+    });
+  }
+
+  // ---------- Treino da Mayara: você escreve como cliente e a IA responde (canal simulado) ----------
+  function ia(body) {
+    const canal = Z.lookups.channels.find(c => c.name === 'Mayara (treino)');
+    if (!canal) { body.innerHTML = '<div class="card pad">O canal de treino da Mayara não foi encontrado.</div>'; return; }
+    let conv = null, fone = '', desde = 0, ultimo = '';
+    const novo = () => { conv = null; ultimo = ''; desde = 0; fone = '82' + '9' + String(Math.floor(Math.random() * 9e7) + 1e7); };
+    novo();
+    body.innerHTML = `<div class="card" style="max-width:560px;display:flex;flex-direction:column;height:min(620px,58vh)">
+      <div class="row pad" style="padding:10px 14px;border-bottom:1px solid var(--line)"><b>Mayara · treino</b><span class="spacer"></span><button class="btn sm" id="novo">Novo cliente</button></div>
+      <div class="msgs" id="tmsgs" style="padding:14px"></div>
+      <form class="row" id="tf" style="padding:10px;border-top:1px solid var(--line)"><input class="input" id="tx" style="flex:1" placeholder="Escreva como se fosse o cliente" autocomplete="off" aria-label="Mensagem do cliente"><button class="btn primary">Enviar</button></form></div>
+      <p class="small muted" style="max-width:560px">Nada aqui chega a cliente real. As conversas ficam também no Atendimento, com a nota do que a Mayara passou para a equipe.</p>`;
+    const box = Z.$('#tmsgs', body);
+    const vazio = () => { box.innerHTML = '<div class="msg system">Pergunte preço, prazo, tecido, endereço. Tente também o cliente difícil.</div>'; };
+    vazio();
+    const desenhar = (msgs) => {
+      const fim = msgs.at(-1), humano = msgs.some(m => m.direction === 'note');
+      const espera = fim?.direction === 'in' && !humano && Date.now() - desde < 90000;
+      const chave = msgs.length + '|' + espera; if (chave === ultimo) return; ultimo = chave;
+      box.innerHTML = msgs.map(m => m.direction === 'system' ? `<div class="msg system">${esc(m.body)}</div>`
+        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : 'Mayara (IA)'}</div><span class="txt">${esc(m.body)}</span></div>`).join('')
+        + (espera ? '<div class="msg system">Mayara está digitando…</div>' : '')
+        + (humano ? '<div class="msg system">A partir daqui a equipe assume. Toque em Novo cliente para outro teste.</div>' : '');
+      box.scrollTop = box.scrollHeight;
+    };
+    const ler = async () => { const id = conv; if (!id) return; const m = await Z.api(`/conversations/${id}/messages`); if (id === conv) desenhar(m); };
+    const relogio = setInterval(() => { if (!document.body.contains(box)) return clearInterval(relogio); ler().catch(() => {}); }, 1500);
+    Z.$('#novo', body).onclick = () => { novo(); vazio(); Z.$('#tx', body).focus(); };
+    Z.$('#tf', body).onsubmit = Z.guard(async (e) => {
+      e.preventDefault(); const tx = Z.$('#tx', body), t = tx.value.trim(); if (!t) return;
+      tx.value = ''; desde = Date.now(); const f = fone;
+      try { const r = await Z.api('/simulate/inbound', { body: { channelId: canal.id, name: 'Cliente Treino', from: f, body: t } }); if (f === fone) { conv = r.conversation?.id || null; await ler(); } }
+      catch (err) { tx.value = t; throw err; }
     });
   }
 
