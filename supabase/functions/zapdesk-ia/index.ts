@@ -1,6 +1,8 @@
-// ZapDesk · atendente de IA (Mayara). Chamada pelo banco (gatilho ia_chamar) a cada mensagem de cliente
+// ZapDesk · atendentes de IA (Mayara, Rafaela...: uma linha em ia_agentes por atendente). Chamada pelo banco (gatilho ia_chamar) a cada mensagem de cliente
 // em canal com agente ativo. Preço nunca sai da cabeça da IA: ela escreve marcadores e o código preenche pela tabela do Radar.
 import postgres from 'npm:postgres@3.4.5';
+import { jwtVerify } from 'npm:jose@5.9.6';
+import { Mp3Encoder } from 'npm:@breezystack/lamejs@1.2.7';
 const num = { to: 20, from: [20, 1700], parse: (x: string) => Number(x), serialize: (x: unknown) => String(x) };
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2, idle_timeout: 20, connection: { search_path: 'zapdesk' }, types: { bigint: num } });
 const URL_ = Deno.env.get('SUPABASE_URL')!, SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -19,50 +21,108 @@ function unitario(p: Peca, q: number) {
   const f = [...p.tabela].sort((a, b) => b.de - a.de).find(t => q >= t.de);
   return f ? Math.round(Number(f.venda) * 100) : null;
 }
-function preencher(texto: string, pecas: Peca[], ag: any) {
-  const erros: string[] = [];
-  if (/R\$|\breais\b/i.test(texto)) erros.push('você escreveu valor em dinheiro à mão; use somente os marcadores');
+function preencher(texto: string, pecas: Peca[], ag: any, falaCliente = '') {
+  const erros: string[] = [], precos: Record<string, Record<string, string>> = {};
+  if (ag.dados === 'precos_horizontal') {
+    if (/R\$|\breais\b/i.test(texto)) erros.push('você escreveu valor em dinheiro à mão; use somente os marcadores');
+  } else {   // sem tabela: só pode repetir valor que o próprio cliente disse, e nunca um percentual
+    if (/\d\s*%|por cento/i.test(texto)) erros.push('não cite percentual');
+    const ditos = new Set((falaCliente.match(/\d[\d.,]*/g) ?? []).map(n => n.replace(/[.,]\d{2}$/, '').replace(/\D/g, '')));
+    for (const m of texto.matchAll(/R\$\s*(\d[\d.,]*)|(\d[\d.,]*)\s*reais/gi)) if (!ditos.has((m[1] ?? m[2]).replace(/[.,]+$/, '').replace(/[.,]\d{2}$/, '').replace(/\D/g, ''))) erros.push('você citou um valor que o cliente não disse');
+  }
   const out = texto.replace(/\{\{\s*(preco|total|entrada)\s*\|\s*([^|}]+?)\s*\|\s*(\d+)\s*\}\}/g, (_, tipo, nome, qs) => {
     const p = pecas.find(x => x.nome.toLowerCase() === nome.toLowerCase()), q = Number(qs);
     if (!p) { erros.push(`peça inexistente na tabela: ${nome}`); return ''; }
     if (q < ag.minimo || q > ag.max_ia) { erros.push(`quantidade fora do limite para dar preço: ${q}`); return ''; }
     const u = unitario(p, q);
     if (!u) { erros.push(`sem preço para ${nome}`); return ''; }
-    return brl((tipo === 'preco' ? u : tipo === 'total' ? u * q : Math.round(u * q / 2)) / 100);
+    const v = brl((tipo === 'preco' ? u : tipo === 'total' ? u * q : Math.round(u * q / 2)) / 100);
+    (precos[`${p.nome} · ${q} peças`] ??= {})[tipo] = v;
+    return v;
   });
   if (/\{\{|\}\}/.test(out)) erros.push('marcador mal escrito');
-  return { out, erros };
+  return { out, erros, precos };
+}
+const NOME_PRECO: Record<string, string> = { preco: 'por peça', total: 'total', entrada: 'entrada' };
+const anotar = (l: Record<string, Record<string, string>>[]) => l.flatMap(p => Object.entries(p)).map(([k, v]) =>
+  `📌 ${k}\n` + ['preco', 'total', 'entrada'].filter(t => v[t]).map(t => `${v[t]} ${NOME_PRECO[t]}`).join(' · ')).join('\n');
+
+// ---------- Áudio ----------
+const MODELOS_VOZ = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
+const b64 = (b: Uint8Array) => { let t = ''; for (let i = 0; i < b.length; i += 0x8000) t += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(t); };
+const deB64 = (t: string) => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+async function guardar(dados: Uint8Array, mime: string, ext: string) {
+  const caminho = `audios/${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}.${ext}`;
+  const r = await fetch(`${URL_}/storage/v1/object/zapdesk-media/${caminho}`, { method: 'POST', headers: { apikey: SERVICE, Authorization: 'Bearer ' + SERVICE, 'Content-Type': mime }, body: dados });
+  if (!r.ok) throw new Error('falha ao salvar o áudio');
+  return `${URL_}/storage/v1/object/public/zapdesk-media/${caminho}`;
+}
+async function baixar(url: string, token: string | null) {
+  if (url.startsWith(`${URL_}/storage/v1/object/public/zapdesk-media/`)) return new Uint8Array(await (await fetch(url)).arrayBuffer());
+  const id = url.match(/^\/api\/media\/\d+\/(\d+)$/)?.[1];
+  if (!id || !token) throw new Error('áudio indisponível');
+  const h = { Authorization: 'Bearer ' + token };
+  const meta = await (await fetch(`https://graph.facebook.com/v21.0/${id}`, { headers: h })).json();
+  return new Uint8Array(await (await fetch(meta.url, { headers: h })).arrayBuffer());
+}
+async function transcrever(chave: string, audio: Uint8Array, mime: string) {
+  const r = await chamar(chave, MODELOS, [0, 8000], { contents: [{ role: 'user', parts: [
+    { text: 'Transcreva este áudio de um cliente no WhatsApp de uma empresa, em português do Brasil, exatamente como foi falado. Corrija só a pontuação. Não resuma, não comente, não responda ao que ele diz e não invente nada. Se não houver fala, escreva apenas: (sem fala)' },
+    { inlineData: { mimeType: mime.split(';')[0], data: b64(audio) } }] }], generationConfig: { temperature: 0, maxOutputTokens: 4096 } });
+  return r.texto.trim();
+}
+async function falar(chave: string, texto: string, nomeVoz: string) {
+  const limpo = texto.replace(/\p{Extended_Pictographic}|\uFE0F/gu, '').replace(/@horizontalmodapraia/g, 'arroba horizontal moda praia').replace(/\+ DTF/g, 'com estampa DTF').trim();
+  let ultimo = '';
+  for (const m of MODELOS_VOZ) {   // cada modelo tem cota grátis própria; acabou uma, usa a próxima
+    try {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': chave, 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `Fale em português do Brasil, com sotaque nordestino leve, como uma vendedora simpática gravando um áudio de WhatsApp: calorosa, natural, em ritmo de conversa, sem tom de locutora. Leia somente este texto:\n${limpo}` }] }],
+          generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: nomeVoz } } } } }), signal: AbortSignal.timeout(40_000) });
+      const o = await r.json().catch(() => ({}));
+      const d = o.candidates?.[0]?.content?.parts?.find((p: any) => p.inlineData)?.inlineData;
+      if (!r.ok || !d) { ultimo = o?.error?.message ?? 'sem áudio'; continue; }
+      const taxa = Number(d.mimeType?.match(/rate=(\d+)/)?.[1] ?? 24000), bytes = deB64(d.data);
+      if (!/L16|pcm/i.test(d.mimeType ?? '')) { ultimo = 'formato ' + d.mimeType; continue; }
+      const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1), enc = new Mp3Encoder(1, taxa, 48), partes: Uint8Array[] = [];
+      for (let i = 0; i < pcm.length; i += 1152) { const x = enc.encodeBuffer(pcm.subarray(i, i + 1152)); if (x.length) partes.push(new Uint8Array(x)); }
+      const f = enc.flush(); if (f.length) partes.push(new Uint8Array(f));
+      return { url: await guardar(new Uint8Array(await new Blob(partes as BlobPart[]).arrayBuffer()), 'audio/mpeg', 'mp3'), modelo: m };
+    } catch (e) { ultimo = (e as Error).message; }
+  }
+  console.error('[voz]', ultimo);
+  return { url: null, modelo: '', erro: ultimo };
 }
 
-async function gemini(chave: string, system: string, contents: unknown[]) {
+async function chamar(chave: string, modelos: string[], esperas: number[], corpo: unknown) {
   let ultimo = '';
-  for (const espera of ESPERAS) {
-  if (espera) await new Promise(ok => setTimeout(ok, espera));
-  for (const m of MODELOS) {
-    let r: Response;
-    try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-      method: 'POST', headers: { 'x-goog-api-key': chave, 'content-type': 'application/json' },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
-        generationConfig: { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: 'low' }, responseMimeType: 'application/json',
-          responseSchema: { type: 'OBJECT', required: ['mensagens', 'passar_humano'], properties: {
-            mensagens: { type: 'ARRAY', items: { type: 'STRING' }, description: 'UMA única mensagem de WhatsApp, curta, com quebras de linha se precisar' },
-            passar_humano: { type: 'BOOLEAN' },
-            motivo: { type: 'STRING', description: 'se passar_humano, o motivo em poucas palavras' },
-            resumo: { type: 'STRING', description: 'se passar_humano, resumo do pedido para a equipe' } } } } }),
-      signal: AbortSignal.timeout(20_000),
-    }); } catch (e) { ultimo = (e as Error).message; continue; }
-    const o = await r.json().catch(() => ({}));
-    if (r.ok) {
-      const t = (o.candidates?.[0]?.content?.parts ?? []).filter((p: any) => !p.thought).map((p: any) => p.text ?? '').join('');
-      const u = o.usageMetadata ?? {};
-      return { modelo: m, texto: t, entrada: u.promptTokenCount ?? 0, saida: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
+  for (const espera of esperas) {
+    if (espera) await new Promise(ok => setTimeout(ok, espera));
+    for (const m of modelos) {
+      let r: Response;
+      try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+        method: 'POST', headers: { 'x-goog-api-key': chave, 'content-type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(20_000) });
+      } catch (e) { ultimo = (e as Error).message; continue; }
+      const o = await r.json().catch(() => ({}));
+      if (r.ok) {
+        const u = o.usageMetadata ?? {};
+        return { modelo: m, texto: (o.candidates?.[0]?.content?.parts ?? []).filter((p: any) => !p.thought).map((p: any) => p.text ?? '').join(''),
+          entrada: u.promptTokenCount ?? 0, saida: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0) };
+      }
+      ultimo = o?.error?.message ?? `HTTP ${r.status}`;
+      if (![404, 429, 500, 503].includes(r.status)) throw new Error(ultimo);
     }
-    ultimo = o?.error?.message ?? `HTTP ${r.status}`;
-    if (![404, 429, 500, 503].includes(r.status)) throw new Error(ultimo);
-  }
   }
   throw new Error(ultimo);
 }
+const gemini = (chave: string, system: string, contents: unknown[]) => chamar(chave, MODELOS, ESPERAS, { systemInstruction: { parts: [{ text: system }] }, contents,
+  generationConfig: { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: 'low' }, responseMimeType: 'application/json',
+    responseSchema: { type: 'OBJECT', required: ['mensagens', 'formato', 'passar_humano'], properties: {
+      mensagens: { type: 'ARRAY', items: { type: 'STRING' }, description: 'UMA única mensagem de WhatsApp, curta, com quebras de linha se precisar' },
+      formato: { type: 'STRING', enum: ['texto', 'audio'], description: 'como a resposta vai para o cliente' },
+      passar_humano: { type: 'BOOLEAN' },
+      motivo: { type: 'STRING', description: 'se passar_humano, o motivo em poucas palavras' },
+      resumo: { type: 'STRING', description: 'se passar_humano, resumo do pedido para a equipe' } } } } });
 
 async function avisar(convId: number, message: unknown) {
   try {
@@ -81,40 +141,50 @@ async function avisar(convId: number, message: unknown) {
     await fetch(`${URL_}/realtime/v1/api/broadcast`, { method: 'POST', headers: { apikey: SERVICE, Authorization: 'Bearer ' + SERVICE, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages }) });
   } catch (e) { console.error('[aviso]', e); }
 }
-async function gravar(convId: number, direction: 'out' | 'note' | 'system', body: string) {
-  const [m] = await sql`insert into messages (conversation_id, direction, type, body, wa_message_id, status)
-    values (${convId}, ${direction}, 'text', ${body}, ${direction === 'out' ? 'ia.' + crypto.randomUUID() : null}, ${direction === 'out' ? 'delivered' : 'sent'}) returning *`;
+async function gravar(convId: number, direction: 'out' | 'note' | 'system', body: string, audio: string | null = null, nome = 'IA') {
+  const [m] = await sql`insert into messages (conversation_id, direction, type, media_url, media_mime, body, wa_message_id, status)
+    values (${convId}, ${direction}, ${audio ? 'audio' : 'text'}, ${audio}, ${audio ? 'audio/mpeg' : null}, ${body}, ${direction === 'out' ? `ia.${nome}.${crypto.randomUUID()}` : null}, ${direction === 'out' ? 'delivered' : 'sent'}) returning *`;
   if (direction === 'out') await sql`update conversations set last_message_at = now(), last_message_preview = ${body.slice(0, 120)}, first_response_at = coalesce(first_response_at, now()) where id = ${convId}`;
   await avisar(convId, m);
 }
-async function passar(convId: number, motivo: string, resumo: string) {
+async function passar(convId: number, motivo: string, resumo: string, nome: string) {
   await sql`insert into ia_conversas (conversation_id, estado, motivo) values (${convId}, 'humano', ${motivo})
     on conflict (conversation_id) do update set estado = 'humano', motivo = excluded.motivo, atualizado_em = now()`;
   await sql`update conversations set status = 'queued', priority = 'high' where id = ${convId} and assignee_id is null`;
-  await gravar(convId, 'note', `🤝 Mayara passou para a equipe.\nMotivo: ${motivo}\n${resumo}`.trim());
+  await gravar(convId, 'note', `🤝 ${nome} passou para a equipe.\nMotivo: ${motivo}\n${resumo}`.trim());
 }
 
 async function responder(msgId: number) {
   const inicio = Date.now(), alvo = RESPOSTA_MIN + Math.random() * (RESPOSTA_MAX - RESPOSTA_MIN);
-  const [x] = await sql`select m.id, m.type, c.id conv, c.assignee_id, c.channel_id, ct.name cliente, ch.access_token, a.*, a.id agente_id, coalesce(i.estado, 'ia') estado
+  const esperar = () => dormir(alvo - (Date.now() - inicio));
+  const [x] = await sql`select m.type, m.body, m.media_url, m.media_mime, c.id conv, c.assignee_id, c.channel_id, ct.name cliente, ch.access_token, a.*, a.id agente_id, coalesce(i.estado, 'ia') estado
     from messages m join conversations c on c.id = m.conversation_id join contacts ct on ct.id = c.contact_id join channels ch on ch.id = c.channel_id
     join ia_agentes a on a.canal_id = c.channel_id and a.ativo left join ia_conversas i on i.conversation_id = c.id where m.id = ${msgId}`;
   if (!x) return 'sem agente';
   const conv = x.conv;
   if (x.apenas_treino && x.access_token) return 'canal real bloqueado no modo treino';
+  const [cofre] = await sql`select valor from public.config_privada where chave = 'ia_api_key'`;
+  // Todo áudio do cliente vira texto e fica salvo, mesmo quando um humano já assumiu a conversa.
+  if (x.type === 'audio' && x.media_url && !x.body) {
+    let fala = '';
+    try { fala = await transcrever(cofre?.valor ?? '', await baixar(x.media_url, x.access_token), x.media_mime || 'audio/ogg'); } catch (e) { console.error('[transcrição]', e); }
+    const [m] = await sql`update messages set body = ${fala || '(não foi possível transcrever este áudio)'} where id = ${msgId} returning *`;
+    await sql`update conversations set last_message_preview = ${('🎤 ' + m.body).slice(0, 120)} where id = ${conv}`;
+    await avisar(conv, m);
+    x.semFala = !fala || /^\(sem fala\)/i.test(fala);
+  }
   if (x.estado !== 'ia' || x.assignee_id) return 'com humano';
   const hist = (await sql`select id, direction, type, body, author_id from messages where conversation_id = ${conv} and direction in ('in','out') order by id desc limit 40`).reverse();
   if (hist.some((m: any) => m.direction === 'out' && m.author_id)) return 'com humano';
-  if (x.type !== 'text') { await dormir(alvo - (Date.now() - inicio)); await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?'); await passar(conv, 'cliente enviou arquivo', ''); return 'arquivo'; }
+  if (x.semFala) { await esperar(); await gravar(conv, 'out', `${hist.some((m: any) => m.direction === 'out') ? '' : `Oii! Aqui é a ${x.nome}, da ${x.empresa}. `}Não consegui ouvir seu áudio direito. Pode mandar de novo ou escrever pra mim?`, null, x.nome); return 'áudio sem fala'; }
+  if (x.type !== 'text' && x.type !== 'audio') { await esperar(); await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?', null, x.nome); await passar(conv, 'cliente enviou arquivo (foto ou documento)', '', x.nome); return 'arquivo'; }
 
-  const pecas = (await sql`select nome, tabela from public.hz_pecas where jsonb_typeof(tabela::jsonb) = 'array' order by nome`) as unknown as Peca[];
+  const precos = x.dados === 'precos_horizontal';
+  const pecas = (precos ? await sql`select nome, tabela from public.hz_pecas where jsonb_typeof(tabela::jsonb) = 'array' order by nome` : []) as unknown as Peca[];
   const marcos = [x.minimo, 30, 50, 100, 300].filter((v: number, i: number, a: number[]) => v <= x.max_ia && a.indexOf(v) === i);
   const tabela = pecas.map(p => `- ${p.nome}: ` + marcos.map((q: number) => `${q}+ = ${brl((unitario(p, q) ?? 0) / 100)}`).join('; ')).join('\n');
-  const system = `${x.instrucoes}
-
-${x.conhecimento}
-
-PEDIDO MÍNIMO: ${x.minimo} peças por modelo. Abaixo disso, explique com gentileza que o mínimo é ${x.minimo} e convide a completar. Não ofereça exceção.
+  let regras = '';
+  if (precos) regras = `PEDIDO MÍNIMO: ${x.minimo} peças por modelo. Abaixo disso, explique com gentileza que o mínimo é ${x.minimo} e convide a completar. Não ofereça exceção.
 PEDIDOS ACIMA DE ${x.max_ia} PEÇAS: não dê preço; diga que pedido desse porte recebe atendimento especial e passe para um humano.
 
 TABELA DE PREÇO POR PEÇA (só para você consultar e comparar)
@@ -124,22 +194,38 @@ COMO ESCREVER PREÇO (obrigatório)
 Nunca escreva valores em dinheiro à mão, nem "R$", nem "reais". Escreva marcadores com o nome exato da peça na tabela e a quantidade; o sistema troca pelo valor certo:
 {{preco|NOME|QUANTIDADE}} = preço por peça; {{total|NOME|QUANTIDADE}} = total do pedido; {{entrada|NOME|QUANTIDADE}} = metade do total.
 Exemplo: "Para 50 peças, a Algodão + DTF sai a {{preco|Algodão + DTF|50}} cada."
-Só cite preço de quantidade entre ${x.minimo} e ${x.max_ia}. "+ DTF" sem complemento é estampa em um lado só; "frente e costas" são os dois lados.
+Só cite preço de quantidade entre ${x.minimo} e ${x.max_ia}. "+ DTF" sem complemento é estampa em um lado só; "frente e costas" são os dois lados.`;
+  if (x.dados === 'campanhas_igreen') {
+    const c = await sql`select nome, titulo, subtitulo, evento_data::text, evento_inicio::text, evento_local, regiao from public.campanhas where ativa order by ordem`;
+    regras = 'CAMPANHAS NO AR (única fonte de data, horário e local; o que faltar aqui, diga que ainda será confirmado)\n' + c.map((k: any) =>
+      `- ${k.nome}: ${[k.titulo, k.subtitulo, k.evento_data && 'data ' + k.evento_data.split('-').reverse().join('/'), k.evento_inicio && 'início ' + k.evento_inicio, k.produto === 'summit' || k.evento_data ? 'local ' + (k.evento_local || 'a confirmar') : '', k.regiao].filter(Boolean).join(' | ')}`).join('\n')
+      + '\n\nVALORES: não escreva percentual nenhum e só repita valor em dinheiro que o próprio cliente disse.';
+  }
+  const system = `${x.instrucoes}
 
-PASSE PARA UM HUMANO (passar_humano = true) quando o cliente: quiser fechar ou pagar; pedir desconto; tiver urgência menor que o prazo; reclamar ou estiver irritado; pedir para falar com uma pessoa; pedir mais de ${x.max_ia} peças; quiser visitar ou o endereço exato; perguntar algo que você não sabe; pedir produto sem tabela, depois que você tiver a quantidade.
-Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo (uso, peça, quantidade, data, arte, preço já informado).
+${x.conhecimento}
 
-${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve e natural e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa tarde! Aqui é a ${x.nome}, da Horizontal 😊"), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
+${regras}
+
+TEXTO OU ÁUDIO
+Mensagens marcadas com [mandou áudio] foram faladas pelo cliente; você entende o que ele disse. Nunca escreva essa marca.
+A última mensagem do cliente veio em ${x.type === 'audio' ? 'ÁUDIO: use formato = audio, a não ser que ele peça por escrito ou diga que não pode ouvir' : 'TEXTO: use formato = texto, a não ser que ele peça que você mande áudio'}.
+Quando o formato for audio, escreva como se fala: frases curtas e naturais, sem lista, sem emoji, sem símbolos, no máximo umas 50 palavras.
+
+PASSE PARA UM HUMANO (passar_humano = true) quando a pessoa: ${x.passar_quando}
+Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo.
+
+${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é a ${x.nome}, da ${x.empresa} 😊"), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
 Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (horário de Maceió).`;
 
+  const falaCliente = hist.filter((m: any) => m.direction === 'in').map((m: any) => m.body ?? '').join(' ');
   const contents: any[] = [];
   for (const m of hist as any[]) {
-    const role = m.direction === 'in' ? 'user' : 'model', t = m.body || '(vazio)';
+    const role = m.direction === 'in' ? 'user' : 'model', t = (m.direction === 'in' && m.type === 'audio' ? '[mandou áudio] ' : '') + (m.body || '(vazio)');
     const u = contents.at(-1);
     if (u?.role === role) u.parts[0].text += '\n' + t; else contents.push({ role, parts: [{ text: t }] });
   }
   if (contents[0]?.role === 'model') contents.shift();
-  const [cofre] = await sql`select valor from public.config_privada where chave = 'ia_api_key'`;
   let entrada = 0, saida = 0, modelo = '', tent = 0, erro = '';
   try {
     if (!/^(AIza|AQ\.)/.test(cofre?.valor ?? '')) throw new Error('chave do Gemini ausente');
@@ -148,7 +234,7 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       const r = await gemini(cofre.valor, system, contents);
       entrada += r.entrada; saida += r.saida; modelo = r.modelo;
       let o: any; try { o = JSON.parse(r.texto); } catch { erro = 'resposta fora do formato'; continue; }
-      const feitas = (o.mensagens ?? []).map((t: string) => preencher(String(t).trim(), pecas, x)).filter((p: any) => p.out || p.erros.length).slice(0, 3);
+      const feitas = (o.mensagens ?? []).map((t: string) => preencher(String(t).trim(), pecas, x, falaCliente)).filter((p: any) => p.out || p.erros.length).slice(0, 3);
       const erros = feitas.flatMap((p: any) => p.erros);
       if (!feitas.length) erros.push('nenhuma mensagem');
       if (erros.length) {
@@ -163,33 +249,71 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       await sql`insert into ia_conversas (conversation_id) values (${conv}) on conflict do nothing`;
       // Uma mensagem só por resposta: a Meta conta cada mensagem na cota grátis mensal.
       let final = feitas.map((f: any) => f.out).join('\n\n');
+      const voz = o.formato === 'audio' ? await falar(cofre.valor, final, x.voz) : null;
+      if (voz?.erro) erro = 'voz: ' + voz.erro.slice(0, 250);   // sem cota de voz: a resposta sai por escrito
       // Espera o tempo humano antes de enviar; se o cliente escreveu de novo ou a equipe assumiu, descarta.
-      await dormir(alvo - (Date.now() - inicio));
+      await esperar();
       const [s2] = await sql`select (select max(id) from messages where conversation_id = ${conv} and direction = 'in') ult, assignee_id from conversations where id = ${conv}`;
       if (s2.ult !== msgId || s2.assignee_id) { erro = 'descartada'; return 'descartada'; }
-      await gravar(conv, 'out', final);
-      if (o.passar_humano) await passar(conv, o.motivo || 'não informado', o.resumo || '');
+      await gravar(conv, 'out', final, voz?.url ?? null, x.nome);
+      const nota = voz?.url ? anotar(feitas.map((f: any) => f.precos)) : '';
+      if (nota) await gravar(conv, 'out', nota, null, x.nome);   // preço falado também vai por escrito
+      if (o.passar_humano) await passar(conv, o.motivo || 'não informado', o.resumo || '', x.nome);
       return 'ok';
     }
     throw new Error(erro);
   } catch (e) {
     erro = String((e as Error).message ?? e).slice(0, 300);
-    await dormir(alvo - (Date.now() - inicio));
-    await gravar(conv, 'out', 'Vou chamar alguém da nossa equipe para continuar com você, tá?');
-    await passar(conv, 'falha da IA', erro);
+    await esperar();
+    await gravar(conv, 'out', 'Vou chamar alguém da nossa equipe para continuar com você, tá?', null, x.nome);
+    await passar(conv, 'falha da IA', erro, x.nome);
     return 'falha: ' + erro;
   } finally {
     await sql`insert into ia_uso (conversation_id, modelo, tokens_entrada, tokens_saida, tentativas, erro) values (${conv}, ${modelo}, ${entrada}, ${saida}, ${tent}, ${erro || null})`;
   }
 }
 
+// Tela de treino: o administrador grava um áudio como se fosse o cliente.
+const ORIGENS = ['https://luizcastrosax.github.io', 'http://localhost:3000'];
+async function treinoAudio(req: Request, interno: boolean) {
+  if (!interno) {
+    const [k] = await sql`select value from settings where key = 'jwt_secret'`;
+    const { payload } = await jwtVerify((req.headers.get('authorization') || '').replace(/^Bearer /, ''), new TextEncoder().encode(k.value), { algorithms: ['HS256'] });
+    const [u] = await sql`select role from users where id = ${Number(payload.sub)} and active = 1`;
+    if (u?.role !== 'admin') throw new Error('sem permissão');
+  }
+  const b = await req.json();
+  const mime = String(b.mime || '').split(';')[0], fone = '55' + String(b.fone || '').replace(/\D/g, '').slice(-11);
+  if (!/^audio\/[\w.+-]+$/.test(mime) || typeof b.audio !== 'string' || b.audio.length > 8_000_000 || fone.length < 12) throw new Error('áudio inválido');
+  const [ag] = await sql`select a.canal_id, ch.default_department_id dep from ia_agentes a join channels ch on ch.id = a.canal_id where a.apenas_treino and ch.access_token is null and a.canal_id = ${Number(b.canal) || 0}`;
+  if (!ag) throw new Error('canal de treino não encontrado');
+  const url = await guardar(deB64(b.audio), mime, mime.split('/')[1].replace(/[^a-z0-9]/gi, ''));
+  let [ct] = await sql`select id from contacts where wa_id = ${fone}`;
+  if (!ct) [ct] = await sql`insert into contacts (wa_id, name) values (${fone}, ${String(b.nome || 'Cliente Treino').slice(0, 60)}) returning id`;
+  let [cv] = await sql`select id from conversations where contact_id = ${ct.id} and channel_id = ${ag.canal_id} and status <> 'resolved' order by id desc limit 1`;
+  if (!cv) [cv] = await sql`insert into conversations (contact_id, channel_id, department_id, status) values (${ct.id}, ${ag.canal_id}, ${ag.dep}, 'queued') returning id`;
+  await sql`update conversations set last_message_at = now(), last_inbound_at = now(), last_message_preview = '🎤 Áudio', unread = unread + 1 where id = ${cv.id}`;
+  await sql`insert into messages (conversation_id, direction, type, media_url, media_mime, wa_message_id, status) values (${cv.id}, 'in', 'audio', ${url}, ${mime}, ${'simin.' + crypto.randomUUID()}, 'received')`;
+  return cv.id;
+}
+
 Deno.serve(async (req) => {
+  const treino = new URL(req.url).pathname.endsWith('/treino-audio'), og = req.headers.get('origin') || '';
+  const cors = { 'Access-Control-Allow-Origin': ORIGENS.includes(og) ? og : ORIGENS[0], 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'POST' };
+  if (treino && req.method === 'OPTIONS') return new Response(null, { headers: cors });
   const [s] = await sql`select value from settings where key = 'ia_secret'`;
-  if (!s?.value || req.headers.get('x-ia-segredo') !== s.value) return json({ ok: false }, 401);
+  const interno = !!s?.value && req.headers.get('x-ia-segredo') === s.value;
+  if (treino) {
+    try { return new Response(JSON.stringify({ conversation: { id: await treinoAudio(req, interno) } }), { headers: { ...cors, 'Content-Type': 'application/json' } }); }
+    catch (e) { return new Response(JSON.stringify({ error: (e as Error).message }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } }); }
+  }
+  if (!interno) return json({ ok: false }, 401);
   const { id } = await req.json().catch(() => ({}));
   if (!Number.isInteger(id)) return json({ ok: false }, 400);
+  // Responde em segundo plano: o banco não fica esperando os 30-40 s.
   const tarefa = responder(id).then(r => console.log('[ia]', id, r)).catch(e => console.error('[ia]', id, e));
   // @ts-ignore EdgeRuntime existe no Supabase Edge Runtime
   if (typeof EdgeRuntime !== 'undefined') { EdgeRuntime.waitUntil(tarefa); return json({ ok: true, r: 'agendada' }); }
   await tarefa; return json({ ok: true });
 });
+
