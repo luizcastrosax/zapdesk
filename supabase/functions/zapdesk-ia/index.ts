@@ -4,7 +4,7 @@ import postgres from 'npm:postgres@3.4.5';
 const num = { to: 20, from: [20, 1700], parse: (x: string) => Number(x), serialize: (x: unknown) => String(x) };
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2, idle_timeout: 20, connection: { search_path: 'zapdesk' }, types: { bigint: num } });
 const URL_ = Deno.env.get('SUPABASE_URL')!, SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const MODELOS = ['gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const MODELOS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'];
 // Cota ou pico no Google: tenta os modelos em sequência, espera e repete antes de chamar um humano.
 const ESPERAS = [0, 12_000, 25_000];
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
@@ -41,7 +41,7 @@ async function gemini(chave: string, system: string, contents: unknown[]) {
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents,
         generationConfig: { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: 'low' }, responseMimeType: 'application/json',
           responseSchema: { type: 'OBJECT', required: ['mensagens', 'passar_humano'], properties: {
-            mensagens: { type: 'ARRAY', items: { type: 'STRING' }, description: 'de 1 a 3 mensagens curtas de WhatsApp' },
+            mensagens: { type: 'ARRAY', items: { type: 'STRING' }, description: 'UMA única mensagem de WhatsApp, curta, com quebras de linha se precisar' },
             passar_humano: { type: 'BOOLEAN' },
             motivo: { type: 'STRING', description: 'se passar_humano, o motivo em poucas palavras' },
             resumo: { type: 'STRING', description: 'se passar_humano, resumo do pedido para a equipe' } } } } }),
@@ -156,7 +156,8 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       if (s.ult !== msgId || s.assignee_id) { erro = 'descartada'; return 'descartada'; }
       erro = '';
       await sql`insert into ia_conversas (conversation_id) values (${conv}) on conflict do nothing`;
-      for (const f of feitas) await gravar(conv, 'out', f.out);
+      // Uma mensagem só por resposta: a Meta conta cada mensagem na cota grátis mensal.
+      await gravar(conv, 'out', feitas.map((f: any) => f.out).join('\n\n'));
       if (o.passar_humano) await passar(conv, o.motivo || 'não informado', o.resumo || '');
       return 'ok';
     }

@@ -32,9 +32,11 @@ Z.views.admin = (() => {
     const list = await Z.api('/users');
     body.innerHTML = `<div class="row" style="margin-bottom:12px"><span class="muted small">Atendentes só acessam as conversas dos setores em que estão e o que for liberado nas permissões.</span><span class="spacer"></span><button class="btn primary" id="new">Novo usuário</button></div>
       <div class="card" style="overflow-x:auto"><table class="t"><thead><tr><th>Nome</th><th>Papel</th><th>Equipes</th><th class="hide-m">Limite simultâneo</th><th>Situação</th></tr></thead><tbody>
+      <tr class="click" id="mayara"><td><span class="dot online"></span> <b>Mayara</b><br><span class="small muted">Atendente de IA · toque para conversar</span></td><td>Assistente virtual</td><td>Vendas</td><td class="hide-m">—</td><td>Em treino</td></tr>
       ${list.map(u => `<tr class="click" data-id="${u.id}"><td><span class="dot ${u.status}"></span> <b>${esc(u.name)}</b><br><span class="small muted">${esc(u.email)}</span></td>
         <td>${Z.ROLE[u.role]}</td><td>${u.departments.map(id => esc(Z.lookups.departments.find(d => d.id === id)?.name || '')).join(', ') || '—'}</td>
         <td class="hide-m">${u.max_concurrent}</td><td>${u.active ? 'Ativo' : '<span style="color:var(--red)">Desativado</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+    Z.$('#mayara', body).onclick = () => { location.hash = '#/mayara'; };
     Z.$('#new', body).onclick = () => userDialog();
     Z.$$('tr[data-id]', body).forEach(tr => tr.onclick = () => userDialog(list.find(u => u.id === +tr.dataset.id)));
   }
@@ -278,5 +280,6 @@ Z.views.admin = (() => {
     Z.$$('[data-del]', body).forEach(b => b.onclick = Z.guard(() => del(rows[+b.dataset.del])));
   }
 
+  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Mayara · atendente de IA</h1></div><p class="small muted">Em treino: ela ainda não responde clientes reais.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
   return { mount, unmount() {} };
 })();
