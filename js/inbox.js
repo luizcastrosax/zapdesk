@@ -119,7 +119,7 @@ Z.views.inbox = (() => {
       else media = `<a href="${esc(url)}" target="_blank" rel="noopener">📄 Abrir documento</a><br>`;
     }
     const text = esc(m.body || '').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-    return media + (text ? `<span class="txt">${text}</span>` : '');
+    return media + (text ? `<span class="txt">${m.type === 'audio' ? '<small class="muted">Transcrição: </small>' : ''}${text}</span>` : '');
   }
 
   const TICKS = { pending: '🕓', sent: '✓', delivered: '✓✓', read: '✓✓', failed: '⚠ falhou', received: '' };
@@ -132,7 +132,7 @@ Z.views.inbox = (() => {
       const sep = day !== lastDay ? `<div class="daysep">${day === new Date().toLocaleDateString('pt-BR') ? 'Hoje' : day}</div>` : '';
       lastDay = day;
       if (m.direction === 'system') return sep + `<div class="msg system">${esc(m.body)} · ${Z.fmtTime(m.created_at)}</div>`;
-      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (String(m.wa_message_id || '').startsWith('ia.') ? 'Mayara (IA)' : 'Automático')) : '';
+      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (String(m.wa_message_id || '').startsWith('ia.') ? m.wa_message_id.split('.')[1] + ' (IA)' : 'Automático')) : '';
       return sep + `<div class="msg ${m.direction}">
         ${author ? `<div class="author">${author}</div>` : ''}${bodyHtml(m)}
         <div class="foot">${m.type === 'template' ? '<span>template</span>' : ''}<span>${Z.fmtTime(m.created_at)}</span>
@@ -364,7 +364,9 @@ Z.views.inbox = (() => {
 
   function onMessage({ conversation, message }) {
     if (S.cur && conversation.id === S.cur.id) {
-      if (!S.msgs.some(m => m.id === message.id)) { S.msgs.push(message); renderMsgs(true); }
+      const ja = S.msgs.findIndex(m => m.id === message.id);   // áudio transcrito volta como atualização da mesma mensagem
+      if (ja < 0) S.msgs.push(message); else S.msgs[ja] = { ...S.msgs[ja], ...message };
+      renderMsgs(true);
       const wasOpen = S.cur.window_open;
       S.cur = conversation;
       if (message.direction === 'in') { Z.api(`/conversations/${conversation.id}/read`, { method: 'POST' }).catch(() => {}); if (!wasOpen) renderChat(); }

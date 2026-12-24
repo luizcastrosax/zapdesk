@@ -4,7 +4,7 @@ Z.views.admin = (() => {
   const { esc } = Z;
   let root, tab = 'users';
   const TABS = { users: 'Usuários', departments: 'Equipes', channels: 'Números de WhatsApp', tags: 'Etiquetas', quick: 'Respostas rápidas',
-    templates: 'Templates', funnel: 'Funil', audit: 'Auditoria', sim: 'Simulador', ia: 'Treinar Mayara' };
+    templates: 'Templates', funnel: 'Funil', audit: 'Auditoria', sim: 'Simulador', ia: 'Treinar IA' };
   const PERM = { 'inbox.ver_todos': 'Ver todas as conversas', 'inbox.transferir': 'Transferir conversas de outros', 'contatos.editar': 'Editar e importar contatos',
     'contatos.exportar': 'Exportar contatos', 'crm.usar': 'Usar o CRM', 'crm.ver_todos': 'Ver oportunidades de todos', 'campanhas.gerenciar': 'Criar e disparar campanhas',
     'relatorios.ver': 'Ver relatórios', 'admin.configurar': 'Configurar o sistema' };
@@ -32,11 +32,11 @@ Z.views.admin = (() => {
     const list = await Z.api('/users');
     body.innerHTML = `<div class="row" style="margin-bottom:12px"><span class="muted small">Atendentes só acessam as conversas dos setores em que estão e o que for liberado nas permissões.</span><span class="spacer"></span><button class="btn primary" id="new">Novo usuário</button></div>
       <div class="card" style="overflow-x:auto"><table class="t"><thead><tr><th>Nome</th><th>Papel</th><th>Equipes</th><th class="hide-m">Limite simultâneo</th><th>Situação</th></tr></thead><tbody>
-      <tr class="click" id="mayara"><td><span class="dot online"></span> <b>Mayara</b><br><span class="small muted">Atendente de IA · toque para conversar</span></td><td>Assistente virtual</td><td>Vendas</td><td class="hide-m">—</td><td>Em treino</td></tr>
+      ${agentes().map(a => `<tr class="click" data-ia="${a.id}"><td><span class="dot online"></span> <b>${esc(a.nome)}</b><br><span class="small muted">Atendente de IA · toque para conversar</span></td><td>Assistente virtual</td><td>${esc(EMPRESA[a.nome] || '')}</td><td class="hide-m">—</td><td>Em treino</td></tr>`).join('')}
       ${list.map(u => `<tr class="click" data-id="${u.id}"><td><span class="dot ${u.status}"></span> <b>${esc(u.name)}</b><br><span class="small muted">${esc(u.email)}</span></td>
         <td>${Z.ROLE[u.role]}</td><td>${u.departments.map(id => esc(Z.lookups.departments.find(d => d.id === id)?.name || '')).join(', ') || '—'}</td>
         <td class="hide-m">${u.max_concurrent}</td><td>${u.active ? 'Ativo' : '<span style="color:var(--red)">Desativado</span>'}</td></tr>`).join('')}</tbody></table></div>`;
-    Z.$('#mayara', body).onclick = () => { location.hash = '#/mayara'; };
+    Z.$$('[data-ia]', body).forEach(tr => tr.onclick = () => { escolhido = +tr.dataset.ia; location.hash = '#/mayara'; });
     Z.$('#new', body).onclick = () => userDialog();
     Z.$$('tr[data-id]', body).forEach(tr => tr.onclick = () => userDialog(list.find(u => u.id === +tr.dataset.id)));
   }
@@ -234,34 +234,70 @@ Z.views.admin = (() => {
     });
   }
 
-  // ---------- Treino da Mayara: você escreve como cliente e a IA responde (canal simulado) ----------
+  // Cada atendente de IA tem um canal chamado "Nome (treino)".
+  const EMPRESA = { Mayara: 'Horizontal', Rafaela: 'iGreen · Radar Energia' };
+  const agentes = () => Z.lookups.channels.filter(c => / \(treino\)$/.test(c.name)).map(c => ({ id: c.id, nome: c.name.replace(/ \(treino\)$/, '') }));
+  let escolhido = null;
+
+  // ---------- Treino da IA: você escreve como cliente e a IA responde (canal simulado) ----------
   function ia(body) {
-    const canal = Z.lookups.channels.find(c => c.name === 'Mayara (treino)');
-    if (!canal) { body.innerHTML = '<div class="card pad">O canal de treino da Mayara não foi encontrado.</div>'; return; }
+    const lista = agentes();
+    if (!lista.length) { body.innerHTML = '<div class="card pad">Nenhuma atendente de IA cadastrada.</div>'; return; }
+    const canal = lista.find(a => a.id === escolhido) || lista[0]; escolhido = canal.id;
     let conv = null, fone = '', desde = 0, ultimo = '';
     const novo = () => { conv = null; ultimo = ''; desde = 0; fone = '82' + '9' + String(Math.floor(Math.random() * 9e7) + 1e7); };
     novo();
-    body.innerHTML = `<div class="card" style="max-width:560px;display:flex;flex-direction:column;height:min(620px,58vh)">
-      <div class="row pad" style="padding:10px 14px;border-bottom:1px solid var(--line)"><b>Mayara · treino</b><span class="spacer"></span><button class="btn sm" id="novo">Novo cliente</button></div>
+    body.innerHTML = `<div class="tabs" style="max-width:560px;margin-bottom:10px">${lista.map(a => `<button data-ag="${a.id}" class="${a.id === canal.id ? 'on' : ''}">${esc(a.nome)}<br><small class="muted">${esc(EMPRESA[a.nome] || '')}</small></button>`).join('')}</div>
+      <div class="card" style="max-width:560px;display:flex;flex-direction:column;height:min(620px,58vh)">
+      <div class="row pad" style="padding:10px 14px;border-bottom:1px solid var(--line)"><b>${esc(canal.nome)} · treino</b><span class="spacer"></span><button class="btn sm" id="novo">Novo cliente</button></div>
       <div class="msgs" id="tmsgs" style="padding:14px"></div>
-      <form class="row" id="tf" style="padding:10px;border-top:1px solid var(--line)"><input class="input" id="tx" style="flex:1" placeholder="Escreva como se fosse o cliente" autocomplete="off" aria-label="Mensagem do cliente"><button class="btn primary">Enviar</button></form></div>
-      <p class="small muted" style="max-width:560px">Nada aqui chega a cliente real. As conversas ficam também no Atendimento, com a nota do que a Mayara passou para a equipe.</p>`;
+      <form class="row" id="tf" style="padding:10px;border-top:1px solid var(--line)"><input class="input" id="tx" style="flex:1" placeholder="Escreva como se fosse o cliente" autocomplete="off" aria-label="Mensagem do cliente"><button type="button" class="btn" id="mic" aria-label="Gravar áudio">🎤</button><button class="btn primary" id="env">Enviar</button></form></div>
+      <p class="small muted" style="max-width:560px">Nada aqui chega a cliente real. As conversas ficam também no Atendimento, com a nota do que a ${esc(canal.nome)} passou para a equipe.</p>`;
+    Z.$$('[data-ag]', body).forEach(b => b.onclick = () => { escolhido = +b.dataset.ag; ia(body); });
     const box = Z.$('#tmsgs', body);
-    const vazio = () => { box.innerHTML = '<div class="msg system">Pergunte preço, prazo, tecido, endereço. Tente também o cliente difícil.</div>'; };
+    const vazio = () => { box.innerHTML = `<div class="msg system">${canal.nome === 'Mayara' ? 'Pergunte preço, prazo, tecido, endereço.' : 'Pergunte sobre desconto na conta de luz, Telecom ou o Summit.'} Escreva ou grave um áudio no 🎤.</div>`; };
     vazio();
     const desenhar = (msgs) => {
       const fim = msgs.at(-1), humano = msgs.some(m => m.direction === 'note');
-      const t = Date.now() - desde, espera = fim?.direction === 'in' && !humano && t > 12000 && t < 90000;
-      const chave = msgs.length + '|' + espera; if (chave === ultimo) return; ultimo = chave;
+      const t = Date.now() - desde, espera = fim?.direction === 'in' && !humano && t > 12000 && t < 120000;
+      const chave = msgs.length + '|' + espera + '|' + msgs.map(m => (m.body || '').length).join(); if (chave === ultimo) return; ultimo = chave;
       box.innerHTML = msgs.map(m => m.direction === 'system' ? `<div class="msg system">${esc(m.body)}</div>`
-        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : 'Mayara (IA)'}</div><span class="txt">${esc(m.body)}</span></div>`).join('')
-        + (espera ? '<div class="msg system">Mayara está digitando…</div>' : '')
+        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : canal.nome + ' (IA)'}</div>${m.type === 'audio' && m.media_url ? `<audio src="${esc(m.media_url)}" controls preload="none" style="max-width:100%"></audio>` : ''}<span class="txt">${m.type === 'audio' ? '<small class="muted">Transcrição: </small>' : ''}${esc(m.body || (m.type === 'audio' ? 'transcrevendo…' : ''))}</span></div>`).join('')
+        + (espera ? `<div class="msg system">${esc(canal.nome)} está respondendo…</div>` : '')
         + (humano ? '<div class="msg system">A partir daqui a equipe assume. Toque em Novo cliente para outro teste.</div>' : '');
       box.scrollTop = box.scrollHeight;
     };
     const ler = async () => { const id = conv; if (!id) return; const m = await Z.api(`/conversations/${id}/messages`); if (id === conv) desenhar(m); };
     const relogio = setInterval(() => { if (!document.body.contains(box)) return clearInterval(relogio); ler().catch(() => {}); }, 1500);
-    Z.$('#novo', body).onclick = () => { novo(); vazio(); Z.$('#tx', body).focus(); };
+    // Gravar como cliente: toca em 🎤, fala, toca em ⏹ para enviar.
+    let rec = null, cancelar = false;
+    const mic = Z.$('#mic', body), tx0 = Z.$('#tx', body), env = Z.$('#env', body);
+    const parado = () => { rec = null; mic.textContent = '🎤'; mic.setAttribute('aria-label', 'Gravar áudio'); tx0.disabled = env.disabled = false; tx0.placeholder = 'Escreva como se fosse o cliente'; };
+    mic.onclick = Z.guard(async () => {
+      if (rec) return rec.stop();
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw new Error('Este navegador não grava áudio.');
+      let som; try { som = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { throw new Error('Libere o microfone para gravar.'); }
+      const tipo = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+      const pedacos = [], f = fone; cancelar = false;
+      rec = new MediaRecorder(som, tipo ? { mimeType: tipo } : undefined);
+      const inicio = Date.now(), rel = setInterval(() => {
+        const s = Math.floor((Date.now() - inicio) / 1000); tx0.placeholder = `Gravando… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} (toque em ⏹ para enviar)`;
+        if (!document.body.contains(box)) { cancelar = true; rec?.stop(); } else if (s >= 120) rec?.stop();
+      }, 300);
+      rec.ondataavailable = (e) => e.data.size && pedacos.push(e.data);
+      rec.onstop = Z.guard(async () => {
+        clearInterval(rel); som.getTracks().forEach(t => t.stop());
+        const mime = rec?.mimeType || tipo || 'audio/webm'; parado();
+        if (cancelar || f !== fone || !pedacos.length) return;
+        Z.toast('Enviando áudio…');
+        const audio = await new Promise((ok, no) => { const l = new FileReader(); l.onload = () => ok(l.result.split(',')[1]); l.onerror = no; l.readAsDataURL(new Blob(pedacos, { type: mime })); });
+        const r = await fetch(Z.API.replace('/zapdesk-api/api', '/zapdesk-ia/treino-audio'), { method: 'POST', headers: { Authorization: 'Bearer ' + Z.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ audio, mime, fone: f, nome: 'Cliente Treino', canal: canal.id }) });
+        const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Não foi possível enviar o áudio.');
+        if (f === fone) { desde = Date.now(); conv = d.conversation.id; await ler(); }
+      });
+      rec.start(); mic.textContent = '⏹'; mic.setAttribute('aria-label', 'Parar e enviar'); tx0.disabled = env.disabled = true;
+    });
+    Z.$('#novo', body).onclick = () => { cancelar = true; rec?.stop(); novo(); vazio(); Z.$('#tx', body).focus(); };
     Z.$('#tf', body).onsubmit = Z.guard(async (e) => {
       e.preventDefault(); const tx = Z.$('#tx', body), t = tx.value.trim(); if (!t) return;
       tx.value = ''; desde = Date.now(); const f = fone;
@@ -280,6 +316,6 @@ Z.views.admin = (() => {
     Z.$$('[data-del]', body).forEach(b => b.onclick = Z.guard(() => del(rows[+b.dataset.del])));
   }
 
-  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Mayara · atendente de IA</h1></div><p class="small muted">Em treino: ela ainda não responde clientes reais.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
+  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Atendentes de IA</h1></div><p class="small muted">Em treino: elas ainda não respondem clientes reais.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
   return { mount, unmount() {} };
 })();

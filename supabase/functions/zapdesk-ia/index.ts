@@ -67,7 +67,7 @@ async function baixar(url: string, token: string | null) {
 }
 async function transcrever(chave: string, audio: Uint8Array, mime: string) {
   const r = await chamar(chave, MODELOS, [0, 8000], { contents: [{ role: 'user', parts: [
-    { text: 'Transcreva este áudio de um cliente no WhatsApp de uma empresa, em português do Brasil, exatamente como foi falado. Corrija só a pontuação. Não resuma, não comente, não responda ao que ele diz e não invente nada. Se não houver fala, escreva apenas: (sem fala)' },
+    { text: 'Transcreva este áudio de um cliente no WhatsApp de uma empresa, em português do Brasil, exatamente como foi falado. Corrija só a pontuação e escreva quantidades em algarismos ("cem camisas" vira "100 camisas", nunca "sem camisas"). Não resuma, não comente, não responda ao que ele diz e não invente nada. Se não houver fala, escreva apenas: (sem fala)' },
     { inlineData: { mimeType: mime.split(';')[0], data: b64(audio) } }] }], generationConfig: { temperature: 0, maxOutputTokens: 4096 } });
   return r.texto.trim();
 }

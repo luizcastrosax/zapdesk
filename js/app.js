@@ -3,7 +3,7 @@
   const { esc } = Z;
   const NAV = [
     { key: 'inbox', label: 'Atendimento', icon: 'inbox' },
-    { key: 'mayara', label: 'Mayara (atendente de IA)', icon: 'bot', perm: 'admin.configurar' },
+    { key: 'mayara', label: 'Atendentes de IA', icon: 'bot', perm: 'admin.configurar' },
     { key: 'contatos', label: 'Contatos', icon: 'contacts', view: 'contacts' },
     { key: 'crm', label: 'Funil de vendas', icon: 'crm', perm: 'crm.usar' },
     { key: 'agenda', label: 'Agenda e follow-ups', icon: 'agenda' },
