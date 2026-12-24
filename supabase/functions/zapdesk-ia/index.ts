@@ -122,7 +122,7 @@ Exemplo: "Para 50 peças, a Algodão + DTF sai a {{preco|Algodão + DTF|50}} cad
 Só cite preço de quantidade entre ${x.minimo} e ${x.max_ia}. "+ DTF" sem complemento é estampa em um lado só; "frente e costas" são os dois lados.
 
 PASSE PARA UM HUMANO (passar_humano = true) quando o cliente: quiser fechar ou pagar; pedir desconto; tiver urgência menor que o prazo; reclamar ou estiver irritado; pedir para falar com uma pessoa; pedir mais de ${x.max_ia} peças; quiser visitar ou o endereço exato; perguntar algo que você não sabe; pedir produto sem tabela, depois que você tiver a quantidade.
-Ao passar, avise o cliente em uma frase, sem prometer horário, e preencha motivo e resumo (uso, peça, quantidade, data, arte, preço já informado).
+Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo (uso, peça, quantidade, data, arte, preço já informado).
 
 ${hist.some((m: any) => m.direction === 'out') ? 'Você já se apresentou nesta conversa: não se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: comece se apresentando como ${x.nome}, assistente virtual da Horizontal, em uma frase curta.`}
 Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}.`;
@@ -157,7 +157,11 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       erro = '';
       await sql`insert into ia_conversas (conversation_id) values (${conv}) on conflict do nothing`;
       // Uma mensagem só por resposta: a Meta conta cada mensagem na cota grátis mensal.
-      await gravar(conv, 'out', feitas.map((f: any) => f.out).join('\n\n'));
+      let final = feitas.map((f: any) => f.out).join('\n\n');
+      // A apresentação como assistente virtual é garantida aqui, não só pedida à IA.
+      if (!hist.some((m: any) => m.direction === 'out') && !/assistente virtual/i.test(final))
+        final = `Oi! Sou a ${x.nome}, assistente virtual da Horizontal.\n\n` + final.replace(/^(oi|olá|ola)[!,.]?\s+/i, '');
+      await gravar(conv, 'out', final);
       if (o.passar_humano) await passar(conv, o.motivo || 'não informado', o.resumo || '');
       return 'ok';
     }
