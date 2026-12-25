@@ -75,7 +75,7 @@ Deno.serve(async (req) => {
     } else if (ev.tipo === "zap") {
       if (!ev.perfil) return json({ ok: true, nada: "sem vendedor" });
       para = [String(ev.perfil)];
-      aviso = { title: `💬 WhatsApp: ${corta(String(ev.cliente || "cliente"), 40)} é seu`, body: corta(`${ev.ia || "A IA"} passou para você. ${ev.motivo || ""}`), url: `https://luizcastrosax.github.io/zapdesk/#/inbox/${Number(ev.conv) || ""}`, tag: `zap-${Number(ev.conv) || 0}` };
+      aviso = { title: `💬 WhatsApp: ${corta(String(ev.cliente || "cliente"), 40)} é seu`, body: ev.ia ? corta(`${ev.ia} passou para você. ${ev.motivo || ""}`) : "Novo atendimento do WhatsApp para você. Toque para abrir.", url: `https://luizcastrosax.github.io/zapdesk/#/inbox/${Number(ev.conv) || ""}`, tag: `zap-${Number(ev.conv) || 0}` };
     } else return json({ ok: false, erro: "evento desconhecido" }, 400);
 
     para = [...new Set(para.filter(Boolean))];

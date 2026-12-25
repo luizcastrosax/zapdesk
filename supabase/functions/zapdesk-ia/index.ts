@@ -157,10 +157,7 @@ async function passar(convId: number, motivo: string, resumo: string, nome: stri
   if (!dest) await sql`update conversations set status = 'queued', priority = 'high' where id = ${convId} and assignee_id is null`;
   if (dest) {
     await sql`insert into audit_log (user_id, action, entity, entity_id, detail) values (null, 'ia.transferir', 'conversation', ${convId}, ${JSON.stringify({ para: esc.uid, motivo })})`;
-    // Aviso no celular do vendedor (app Radar), se ele for da equipe do Radar
-    await sql`select public.hz_notificar(jsonb_build_object('tipo', 'zap', 'conv', ${convId}::bigint, 'motivo', ${motivo}::text, 'ia', ${nome}::text,
-      'perfil', (select radar_id from users where id = ${esc.uid}),
-      'cliente', (select coalesce(ct.name, ct.wa_id) from conversations c join contacts ct on ct.id = c.contact_id where c.id = ${convId})))`.catch((e: unknown) => console.error('[aviso radar]', e));
+    // O aviso no celular do vendedor sai pelo gatilho zapdesk.aviso_atribuicao (vale para IA e transferência).
   }
   await gravar(convId, 'note', `🤝 ${nome} passou para ${dest ? dest.nome : 'a equipe'}.\nMotivo: ${motivo}\n${resumo}`.trim());
 }
