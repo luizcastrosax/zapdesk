@@ -50,6 +50,12 @@ Deno.serve(async (req) => {
     const url = new URL(req.url);
     if (req.method === 'POST' && url.pathname.endsWith('/entrar-radar')) return resp(req, 200, await entrarRadar(req));
     const uid = await usuario(req);
+    const hm = url.pathname.match(/\/historico\/(\d+)$/);
+    if (req.method === 'GET' && hm) {
+      await podeVer(uid, +hm[1]);
+      const r = await sql`select zapdesk.historico_contato(${+hm[1]}) as l`;
+      return resp(req, 200, r[0].l);
+    }
     const m = url.pathname.match(/\/conversa\/(\d+)$/);
     if (req.method === 'GET' && m) {
       await podeVer(uid, +m[1]);

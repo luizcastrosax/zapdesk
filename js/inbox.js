@@ -105,6 +105,7 @@ Z.views.inbox = (() => {
       history.replaceState(null, '', '#/inbox/' + id);
       Z.$('#ibx', S.root).classList.add('chatopen');
       renderChat(); renderSide(); renderList();
+      carregarAnteriores(id);
       if (conv.unread) { await Z.api(`/conversations/${id}/read`, { method: 'POST' }); const i = S.list.find(x => x.id === id); if (i) i.unread = 0; renderList(); }
     } catch (e) { Z.toast(e.message, 'err'); }
   }
@@ -123,11 +124,32 @@ Z.views.inbox = (() => {
   }
 
   const TICKS = { pending: '🕓', sent: '✓', delivered: '✓✓', read: '✓✓', failed: '⚠ falhou', received: '' };
+  // Conversas anteriores do mesmo cliente (encerradas): quem recebe a transferência entende o que já foi combinado.
+  async function carregarAnteriores(id) {
+    S.ant = null; S.antFor = id; S.verAnt = false;
+    try {
+      const res = await fetch(Z.API.replace('/zapdesk-api/api', '/zapdesk-fabrica') + '/historico/' + id, { headers: { Authorization: 'Bearer ' + Z.token } });
+      const l = res.ok ? await res.json() : [];
+      if (S.antFor === id) { S.ant = Array.isArray(l) ? l : []; if (S.ant.length) renderMsgs(true); }
+    } catch { /* sem histórico, segue normal */ }
+  }
+  function anterioresHtml() {
+    if (!S.cur || S.antFor !== S.cur.id || !S.ant?.length) return '';
+    if (!S.verAnt) return `<div class="msg system"><button class="btn sm" id="verAnt">📜 Ver ${S.ant.length} mensagens de atendimentos anteriores deste cliente</button></div>`;
+    let conv = null;
+    return S.ant.map(m => {
+      const cab = m.conv !== conv ? `<div class="daysep">Atendimento anterior #${m.conv} · ${Z.fmtDate(m.created_at)}</div>` : ''; conv = m.conv;
+      if (m.direction === 'system') return cab + `<div class="msg system" style="opacity:.75">${esc(m.body)} · ${Z.fmtTime(m.created_at)}</div>`;
+      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (m.ia ? m.ia + ' (IA)' : 'Automático')) : '';
+      return cab + `<div class="msg ${m.direction}" style="opacity:.75">${author ? `<div class="author">${author}</div>` : ''}${bodyHtml(m)}<div class="foot"><span>${Z.fmtDateTime(m.created_at)}</span></div></div>`;
+    }).join('') + `<div class="daysep">— Atendimento atual —</div>`;
+  }
+
   function renderMsgs(keepScroll) {
     const box = Z.$('#msgs', S.root); if (!box) return;
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     let lastDay = '';
-    box.innerHTML = S.msgs.map(m => {
+    box.innerHTML = anterioresHtml() + S.msgs.map(m => {
       const day = Z.fmtDate(m.created_at);
       const sep = day !== lastDay ? `<div class="daysep">${day === new Date().toLocaleDateString('pt-BR') ? 'Hoje' : day}</div>` : '';
       lastDay = day;
@@ -139,6 +161,7 @@ Z.views.inbox = (() => {
         ${m.direction === 'out' ? `<span class="tick ${m.status}" title="${esc(m.error || m.status)}">${TICKS[m.status] || ''}</span>` : ''}</div>
       </div>`;
     }).join('');
+    const va = Z.$('#verAnt', box); if (va) va.onclick = () => { S.verAnt = true; renderMsgs(true); box.scrollTop = 0; };
     if (!keepScroll || atBottom) box.scrollTop = box.scrollHeight;
   }
 
