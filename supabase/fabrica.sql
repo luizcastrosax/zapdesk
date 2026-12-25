@@ -1,0 +1,4 @@
+-- Aplicado no projeto ekhfnkwmphktbjqxlfub (migração zapdesk_fabrica_enviar, 25/12/2026).
+-- zapdesk.fabrica_enviar(user, conversa, tipo, texto): acha/cadastra o cliente em hz_leads pelo telefone e cria hz_fab_solicitacoes.
+-- zapdesk.fabrica_da_conversa(conversa): últimos pedidos da fábrica desse cliente.
+-- Chamadas só pela função zapdesk-fabrica (service role); sem acesso para anon/authenticated.

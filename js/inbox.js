@@ -156,6 +156,7 @@ Z.views.inbox = (() => {
         ${c.status !== 'resolved' ? '<button class="btn sm" data-act="transfer">Transferir</button>' : ''}
         ${c.status === 'open' ? '<button class="btn sm" data-act="pending" title="Aguardando retorno do cliente">Pendente</button>' : ''}
         ${c.status !== 'resolved' ? '<button class="btn sm" data-act="resolved">Encerrar</button>' : '<button class="btn sm" data-act="open">Reabrir</button>'}
+        <button class="btn sm" data-act="fabrica" title="Mandar pedido para a Fábrica Horizontal">🏭 Fábrica</button>
         <button class="btn sm ghost" id="showside" aria-label="Detalhes do contato">Detalhes</button>
       </div>
       <div class="msgs" id="msgs"></div>
@@ -255,6 +256,7 @@ Z.views.inbox = (() => {
       else if (act === 'transfer') return transferDialog();
       else if (act === 'template') return templateDialog();
       else if (act === 'schedule') return scheduleDialog();
+      else if (act === 'fabrica') return fabricaDialog();
       S.msgs = await Z.api(`/conversations/${c.id}/messages`);
       renderChat(); renderSide(); load();
     } catch (e) { Z.toast(e.message, 'err'); }
@@ -273,6 +275,36 @@ Z.views.inbox = (() => {
       await Z.api(`/conversations/${S.cur.id}/transfer`, { body: { toDepartmentId: toDepartmentId !== S.cur.department_id ? toDepartmentId : null, toUserId, note: m.el.querySelector('#tnote').value } });
       m.close(); Z.toast('Atendimento transferido.');
       open(S.cur.id); load();
+    });
+  }
+
+  // ----- Fábrica Horizontal: pedido de mockup, ajuste de arte ou recado para a produção -----
+  const FAB = Z.API.replace('/zapdesk-api/api', '/zapdesk-fabrica');
+  const fab = async (path, body) => {
+    const res = await fetch(FAB + path, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + Z.token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Falha ao falar com a fábrica');
+    return data;
+  };
+  const FAB_TIPO = { mockup: '🎨 Mockup / arte', ajuste_arte: '✏️ Ajuste na arte', producao: '🧵 Recado para a produção' };
+  const FAB_ST = { aberta: 'Novo, aguardando a fábrica', andamento: 'Em andamento na fábrica', concluida: 'Concluído' };
+  async function fabricaDialog() {
+    const conv = S.cur;
+    const m = Z.overlay(`<header><h2>🏭 Mandar para a fábrica</h2>${Z.closeBtn}</header>
+      <p class="small muted">O pedido cai no painel da Fábrica Horizontal. Se o cliente ainda não estiver no CRM do Radar, ele é cadastrado pelo telefone.</p>
+      <label class="field">O que a fábrica precisa fazer<select class="input" id="ftipo">${Object.entries(FAB_TIPO).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label class="field">Detalhes<textarea class="input" id="ftxt" rows="4" placeholder="Ex.: 50 camisas dry fit azul-marinho, logo no peito, nomes nas costas. Arte enviada pelo cliente na conversa."></textarea></label>
+      <div class="row"><span class="spacer"></span><button class="btn primary" id="go">Mandar para a fábrica</button></div>
+      <div id="fhist" class="stack small muted">Carregando pedidos anteriores…</div>`, { center: true });
+    fab('/conversa/' + conv.id).then(l => {
+      m.el.querySelector('#fhist').innerHTML = l.length ? '<b>Pedidos já feitos para este cliente</b>' + l.map(x => `<div class="card" style="padding:8px">${FAB_TIPO[x.tipo] || esc(x.tipo)} · <b>${FAB_ST[x.status] || esc(x.status)}</b> · ${new Date(x.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}<br>${esc(x.texto)}${x.resposta ? `<br>↳ Fábrica: ${esc(x.resposta)}` : ''}</div>`).join('') : '';
+    }).catch(() => { m.el.querySelector('#fhist').textContent = ''; });
+    m.el.querySelector('#go').onclick = Z.guard(async () => {
+      const texto = m.el.querySelector('#ftxt').value.trim();
+      if (texto.length < 3) throw new Error('Escreva o que a fábrica precisa fazer.');
+      const r = await fab('/enviar', { conversationId: conv.id, tipo: m.el.querySelector('#ftipo').value, texto });
+      m.close();
+      Z.toast(r.lead_novo ? 'Enviado à fábrica. Cliente cadastrado no CRM do Radar.' : 'Enviado à fábrica.');
     });
   }
 
