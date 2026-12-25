@@ -150,8 +150,13 @@ async function gravar(convId: number, direction: 'out' | 'note' | 'system', body
 async function passar(convId: number, motivo: string, resumo: string, nome: string) {
   await sql`insert into ia_conversas (conversation_id, estado, motivo) values (${convId}, 'humano', ${motivo})
     on conflict (conversation_id) do update set estado = 'humano', motivo = excluded.motivo, atualizado_em = now()`;
-  await sql`update conversations set status = 'queued', priority = 'high' where id = ${convId} and assignee_id is null`;
-  await gravar(convId, 'note', `🤝 ${nome} passou para a equipe.\nMotivo: ${motivo}\n${resumo}`.trim());
+  // Vai direto para um vendedor (online, do setor, menos ocupado); sem vendedor cadastrado, para o administrador.
+  const [esc] = await sql`select zapdesk.ia_escolher_humano(${convId}) as uid`;
+  const [dest] = esc?.uid ? await sql`update conversations set assignee_id = ${esc.uid}, status = 'open', priority = 'high'
+    where id = ${convId} and assignee_id is null returning (select name from users where id = ${esc.uid}) as nome` : [];
+  if (!dest) await sql`update conversations set status = 'queued', priority = 'high' where id = ${convId} and assignee_id is null`;
+  if (dest) await sql`insert into audit_log (user_id, action, entity, entity_id, detail) values (null, 'ia.transferir', 'conversation', ${convId}, ${JSON.stringify({ para: esc.uid, motivo })})`;
+  await gravar(convId, 'note', `🤝 ${nome} passou para ${dest ? dest.nome : 'a equipe'}.\nMotivo: ${motivo}\n${resumo}`.trim());
 }
 
 async function responder(msgId: number) {
