@@ -155,7 +155,13 @@ async function passar(convId: number, motivo: string, resumo: string, nome: stri
   const [dest] = esc?.uid ? await sql`update conversations set assignee_id = ${esc.uid}, status = 'open', priority = 'high'
     where id = ${convId} and assignee_id is null returning (select name from users where id = ${esc.uid}) as nome` : [];
   if (!dest) await sql`update conversations set status = 'queued', priority = 'high' where id = ${convId} and assignee_id is null`;
-  if (dest) await sql`insert into audit_log (user_id, action, entity, entity_id, detail) values (null, 'ia.transferir', 'conversation', ${convId}, ${JSON.stringify({ para: esc.uid, motivo })})`;
+  if (dest) {
+    await sql`insert into audit_log (user_id, action, entity, entity_id, detail) values (null, 'ia.transferir', 'conversation', ${convId}, ${JSON.stringify({ para: esc.uid, motivo })})`;
+    // Aviso no celular do vendedor (app Radar), se ele for da equipe do Radar
+    await sql`select public.hz_notificar(jsonb_build_object('tipo', 'zap', 'conv', ${convId}::bigint, 'motivo', ${motivo}::text, 'ia', ${nome}::text,
+      'perfil', (select radar_id from users where id = ${esc.uid}),
+      'cliente', (select coalesce(ct.name, ct.wa_id) from conversations c join contacts ct on ct.id = c.contact_id where c.id = ${convId})))`.catch((e: unknown) => console.error('[aviso radar]', e));
+  }
   await gravar(convId, 'note', `🤝 ${nome} passou para ${dest ? dest.nome : 'a equipe'}.\nMotivo: ${motivo}\n${resumo}`.trim());
 }
 
