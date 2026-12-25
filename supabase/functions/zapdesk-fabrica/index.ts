@@ -1,7 +1,7 @@
-// ZapDesk → Fábrica Horizontal: o atendente manda pedidos (mockup, ajuste de arte, recado) da conversa para o painel da Fábrica.
+// ZapDesk ↔ Radar Horizontal: (1) entrar no ZapDesk com a conta do Radar; (2) mandar pedidos da conversa para o painel da Fábrica.
 // Usa o mesmo login do ZapDesk (token assinado com zapdesk.settings.jwt_secret). A regra fica no banco: zapdesk.fabrica_enviar.
 import postgres from 'npm:postgres@3.4.5';
-import { jwtVerify } from 'npm:jose@5.9.6';
+import { jwtVerify, SignJWT } from 'npm:jose@5.9.6';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2, idle_timeout: 20, types: { bigint: { to: 20, from: [20], parse: (x: string) => Number(x), serialize: (x: unknown) => String(x) } } });
 const ORIGINS = ['https://luizcastrosax.github.io', 'http://localhost:3000', 'http://127.0.0.1:3000'];
@@ -13,11 +13,28 @@ function resp(req: Request, status: number, data: unknown) {
     'Content-Type': 'application/json', 'Access-Control-Allow-Origin': ORIGINS.includes(o) ? o : ORIGINS[0],
     'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Vary': 'Origin' } });
 }
+async function chave() {
+  if (!segredo) { const r = await sql`select value from zapdesk.settings where key = 'jwt_secret'`; segredo = new TextEncoder().encode(r[0]?.value || ''); }
+  return segredo;
+}
+// Login único: quem está logado no Radar (mesmo navegador) entra no ZapDesk sem outra senha.
+async function entrarRadar(req: Request) {
+  const b = await req.json().catch(() => ({}));
+  const at = String(b.access_token || '');
+  if (!at) throw Object.assign(new Error('sem sessão do Radar'), { status: 401 });
+  const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/user`, { headers: { apikey: Deno.env.get('SUPABASE_ANON_KEY')!, Authorization: 'Bearer ' + at } });
+  if (!r.ok) throw Object.assign(new Error('sessão do Radar expirada'), { status: 401 });
+  const rid = (await r.json()).id as string;
+  let [u] = await sql`select id, role from zapdesk.users where radar_id = ${rid} and active = 1`;
+  if (!u) { await sql`select zapdesk.sync_radar_user(${rid}::uuid)`; [u] = await sql`select id, role from zapdesk.users where radar_id = ${rid} and active = 1`; }
+  if (!u) throw Object.assign(new Error('seu usuário do Radar não tem acesso ao atendimento'), { status: 403 });
+  const token = await new SignJWT({ role: u.role }).setProtectedHeader({ alg: 'HS256' }).setSubject(String(u.id)).setIssuedAt().setExpirationTime('12h').sign(await chave());
+  return { token };
+}
 async function usuario(req: Request) {
   const h = req.headers.get('authorization') || '';
   if (!h.startsWith('Bearer ')) throw Object.assign(new Error('não autenticado'), { status: 401 });
-  if (!segredo) { const r = await sql`select value from zapdesk.settings where key = 'jwt_secret'`; segredo = new TextEncoder().encode(r[0]?.value || ''); }
-  try { const { payload } = await jwtVerify(h.slice(7), segredo); return Number(payload.sub); }
+  try { const { payload } = await jwtVerify(h.slice(7), await chave()); return Number(payload.sub); }
   catch { throw Object.assign(new Error('sessão inválida'), { status: 401 }); }
 }
 async function podeVer(uid: number, conv: number) {
@@ -31,6 +48,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return resp(req, 204, null);
   try {
     const url = new URL(req.url);
+    if (req.method === 'POST' && url.pathname.endsWith('/entrar-radar')) return resp(req, 200, await entrarRadar(req));
     const uid = await usuario(req);
     const m = url.pathname.match(/\/conversa\/(\d+)$/);
     if (req.method === 'GET' && m) {

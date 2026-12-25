@@ -106,5 +106,28 @@
       notify(conversation.contact_name || Z.phone(conversation.wa_id), (message.body || '[mídia]').slice(0, 80), `#/inbox/${conversation.id}`);
   });
 
-  Z.token ? start() : loginScreen();
+  // Login único com o Radar Horizontal: a sessão do Radar (mesmo navegador, ou enviada pelo Radar quando o ZapDesk abre dentro dele)
+  // vira um acesso do ZapDesk, sem outra senha. Sem sessão do Radar, aparece o login normal.
+  const RADAR_ORIGENS = ['https://luizcastrosax.github.io', 'https://atendimento.horizontalmodapraia.com'];
+  let entrando = false;
+  async function entrarComRadar(accessToken) {
+    if (!accessToken || entrando || Z.token) return false;
+    entrando = true;
+    try {
+      const res = await fetch(Z.API.replace('/zapdesk-api/api', '/zapdesk-fabrica/entrar-radar'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ access_token: accessToken }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.token) return false;
+      Z.token = d.token; localStorage.setItem('zd_token', d.token);
+      start(); return true;
+    } catch { return false; } finally { entrando = false; }
+  }
+  const sessaoRadarLocal = () => { try { return JSON.parse(localStorage.getItem('radar-horizontal-auth') || 'null')?.access_token || null; } catch { return null; } };
+  window.addEventListener('message', (e) => {
+    if (!RADAR_ORIGENS.includes(e.origin) || e.data?.tipo !== 'radar-sessao') return;
+    if (!Z.token) entrarComRadar(e.data.access_token);
+  });
+  if (window.parent !== window) try { window.parent.postMessage({ tipo: 'zapdesk-pronto' }, '*'); } catch {}
+
+  if (Z.token) start();
+  else entrarComRadar(sessaoRadarLocal()).then(ok => { if (!ok && !Z.token) loginScreen(); });
 })();
