@@ -140,7 +140,7 @@ Z.views.inbox = (() => {
     return S.ant.map(m => {
       const cab = m.conv !== conv ? `<div class="daysep">Atendimento anterior #${m.conv} · ${Z.fmtDate(m.created_at)}</div>` : ''; conv = m.conv;
       if (m.direction === 'system') return cab + `<div class="msg system" style="opacity:.75">${esc(m.body)} · ${Z.fmtTime(m.created_at)}</div>`;
-      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (m.ia ? m.ia + ' (IA)' : 'Automático')) : '';
+      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (m.ia ? m.ia : 'Automático')) : '';
       return cab + `<div class="msg ${m.direction}" style="opacity:.75">${author ? `<div class="author">${author}</div>` : ''}${bodyHtml(m)}<div class="foot"><span>${Z.fmtDateTime(m.created_at)}</span></div></div>`;
     }).join('') + `<div class="daysep">— Atendimento atual —</div>`;
   }
@@ -154,7 +154,7 @@ Z.views.inbox = (() => {
       const sep = day !== lastDay ? `<div class="daysep">${day === new Date().toLocaleDateString('pt-BR') ? 'Hoje' : day}</div>` : '';
       lastDay = day;
       if (m.direction === 'system') return sep + `<div class="msg system">${esc(m.body)} · ${Z.fmtTime(m.created_at)}</div>`;
-      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (String(m.wa_message_id || '').startsWith('ia.') ? m.wa_message_id.split('.')[1] + ' (IA)' : 'Automático')) : '';
+      const author = m.direction === 'note' ? `Nota interna · ${esc(m.author_name || '')}` : m.direction === 'out' ? esc(m.author_name || (String(m.wa_message_id || '').startsWith('ia.') ? m.wa_message_id.split('.')[1] : 'Automático')) : '';
       return sep + `<div class="msg ${m.direction}">
         ${author ? `<div class="author">${author}</div>` : ''}${bodyHtml(m)}
         <div class="foot">${m.type === 'template' ? '<span>template</span>' : ''}<span>${Z.fmtTime(m.created_at)}</span>
