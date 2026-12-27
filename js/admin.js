@@ -95,9 +95,9 @@ Z.views.admin = (() => {
 
   // ---------- Canais / números ----------
   function channels(body) {
-    const base = location.origin;
+    const base = Z.API.replace(/\/api$/, '');
     body.innerHTML = `<div class="card pad stack" style="margin-bottom:12px">
-        <h3>Como conectar um número oficial</h3>
+        <h3>Como conectar um número oficial</h3><a href="./coex.html">Coexistência e conhecimento da Mayara</a><p>Para coexistência, use o cadastro específico acima. As instruções seguintes são para a integração direta.</p>
         <p class="small" style="margin:0">No Meta for Developers, crie um app do tipo Business com o produto WhatsApp, adicione o número e gere um token permanente de usuário do sistema.
           Cadastre o <b>ID do número</b> e o <b>token</b> abaixo. Em Webhooks, use a URL de retorno <b>${esc(base)}/webhook/whatsapp</b> e o token de verificação definido em WA_VERIFY_TOKEN no .env, assinando o campo <b>messages</b>.
           Números sem token funcionam em modo simulado, para treino.</p></div>

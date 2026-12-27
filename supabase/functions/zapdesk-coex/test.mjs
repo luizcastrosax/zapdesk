@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {split,retrieve,draft,syncBody} from './logic.js';
+import {connect} from './onboard.js';
+const msg={id:'m',timestamp:'123',from:'555',text:{body:'oi'},type:'text'};
+const meta={phone_number_id:'22',display_phone_number:'888'};
+const pack=(field,value)=>({field,value:{metadata:meta,...value}});
+const normal=pack('messages',{messages:[msg]});
+const hist=pack('history',{history:[{threads:[{id:'555',messages:[msg]}]}]});
+const echo=pack('smb_message_echoes',{message_echoes:[{...msg,from:'888',to:'555'}]});
+const run=(...changes)=>split({entry:[{id:'1',changes}]},'1','22');
+test('mixed webhook forwards only live traffic',()=>assert.deepEqual(run(hist,normal,echo).forward.entry[0].changes,[normal]));
+test('history never triggers inbox',()=>{assert.equal(run(hist).forward,null);assert.equal(run(hist).records[0].data.direction,'in')});
+test('echo uses recipient and stable key',()=>{const r=run(echo).records[0];assert.equal(r.peer,'555');assert.equal(r.data.direction,'out');assert.equal(r.key,run(hist).records[0].key)});
+test('cross account blocked',()=>assert.throws(()=>split({entry:[{id:'3',changes:[hist]}]},'1','22')));
+test('contact deletion clears name',()=>assert.equal(run(pack('smb_app_state_sync',{state_sync:[{type:'contact',action:'remove',metadata:{timestamp:123},contact:{phone_number:'555',full_name:'A'}}]})).records[0].data.name,''));
+test('sync whitelist',()=>{assert.throws(()=>syncBody('messages'));assert.equal(syncBody('history').sync_type,'history')});
+const doc={id:1,channel:'22',approved:true,title:'Preço polo',answer:'Consultar tabela'};
+const rows=[doc,{...doc,channel:'33'},{...doc,approved:false}];
+test('approved only, accents and channel',()=>assert.equal(retrieve(rows,'22','preco').length,1));
+test('no source no model',async()=>assert.deepEqual((await draft(rows,'22','bordado',()=>assert.fail())).sources,[]));
+test('model gets only approved sources',async()=>assert.equal((await draft(rows,'22','polo',(_,s)=>s.length)).draft,1));
+test('onboarding verifies existing app, then subscribes',async t=>{
+ const config={ZD_GRAPH_VERSION:'v23.0',ZD_APP_SECRET:'mock',ZD_BUSINESS_PHONE:'5582000000000'};
+ const args={code:'fake',phone:'22',waba:'1'};
+ const events=[];
+ t.mock.method(globalThis,'fetch',async url=>{
+ if(url.endsWith('access_token'))return Response.json({access_token:'mock'});
+ if(url.includes('phone_numbers'))return Response.json({data:[{id:'22',display_phone_number:'5582000000000',is_on_biz_app:true,platform_type:'CLOUD_API'}]});
+ events.push('subscribe');return Response.json({success:true});
+ });
+ await connect(args,k=>config[k],()=>events.push('save'));
+ assert.deepEqual(events,['save','subscribe']);
+ config.ZD_BUSINESS_PHONE='999';
+ await assert.rejects(connect(args,k=>config[k],()=>events.push('bad')));
+ assert.equal(events.length,2);
+});
