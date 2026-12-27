@@ -20,7 +20,15 @@
       <label class="field">E-mail<input class="input" name="email" type="email" required autocomplete="username"></label>
       <label class="field">Senha<input class="input" name="password" type="password" required autocomplete="current-password"></label>
       <div class="err" id="err">${esc(msg)}</div>
-      <button class="btn primary" style="justify-content:center">Entrar</button></form></div>`;
+      <button class="btn primary" style="justify-content:center">Entrar</button>
+      <button type="button" class="btn ghost sm" id="esqueci" style="justify-self:center">Esqueci minha senha</button></form></div>`;
+    Z.olho(Z.$('#f'));
+    Z.$('#esqueci').onclick = async () => {
+      const email = await Z.prompt('Esqueci minha senha', { label: 'Seu e-mail de acesso', value: Z.$('[name=email]').value, okLabel: 'Pedir nova senha' });
+      if (!email) return;
+      try { await Z.conta('/esqueci', { email }); } catch {}
+      Z.toast('Pedido enviado. O administrador vai gerar uma senha provisória e te passar.');
+    };
     Z.$('#f').onsubmit = async (e) => {
       e.preventDefault();
       try {
@@ -34,6 +42,7 @@
 
   async function start() {
     try { Z.me = await Z.api('/auth/me'); await Z.loadLookups(); } catch { return loginScreen(); }
+    try { if ((await Z.conta('/status')).trocar_senha) await Z.trocarSenha(true); } catch {}
     Z.connect();
     shell();
     window.onhashchange = route;
@@ -51,9 +60,11 @@
         ${items.map(n => `<a href="#/${n.key}" data-nav="${n.key}" data-tip="${n.label}" aria-label="${n.label}">${Z.icon[n.icon]}<span class="badge hidden" id="b-${n.key}"></span></a>`).join('')}
         <div class="me stack" style="justify-items:center">
           <button class="btn ghost sm" id="presence" title="Seu status" style="color:#fff"><span class="dot online" id="pdot"></span></button>
+          <a href="#" id="minhasenha" data-tip="Trocar minha senha" aria-label="Trocar minha senha">${Z.icon.chave}</a>
           <a href="#" id="logout" data-tip="Sair" aria-label="Sair">${Z.icon.logout}</a></div>
       </nav>
       <main class="main" id="main"></main></div>`;
+    Z.$('#minhasenha').onclick = (e) => { e.preventDefault(); Z.trocarSenha(); };
     Z.$('#logout').onclick = async (e) => { e.preventDefault(); await Z.api('/auth/status', { body: { status: 'offline' } }).catch(() => {}); Z.logout(); };
     const order = ['online', 'away', 'offline']; let st = 'online';
     const label = { online: 'Disponível — recebe novos atendimentos', away: 'Ausente — não recebe novos', offline: 'Offline' };

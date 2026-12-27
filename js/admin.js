@@ -30,10 +30,11 @@ Z.views.admin = (() => {
   // ---------- Usuários ----------
   async function users(body) {
     const list = await Z.api('/users');
+    try { const ped = await Z.conta('/pedidos'); list.forEach(u => { u.pediu_senha_em = ped.find(p => p.id === u.id)?.pediu_senha_em || null; }); } catch {}
     body.innerHTML = `<div class="row" style="margin-bottom:12px"><span class="muted small">Atendentes só acessam as conversas dos setores em que estão e o que for liberado nas permissões.</span><span class="spacer"></span><button class="btn primary" id="new">Novo usuário</button></div>
       <div class="card" style="overflow-x:auto"><table class="t"><thead><tr><th>Nome</th><th>Papel</th><th>Equipes</th><th class="hide-m">Limite simultâneo</th><th>Situação</th></tr></thead><tbody>
       ${agentes().map(a => `<tr class="click" data-ia="${a.id}"><td><span class="dot online"></span> <b>${esc(a.nome)}</b><br><span class="small muted">Atendente de IA · toque para conversar</span></td><td>Assistente virtual</td><td>${esc(EMPRESA[a.nome] || '')}</td><td class="hide-m">—</td><td>Em treino</td></tr>`).join('')}
-      ${list.map(u => `<tr class="click" data-id="${u.id}"><td><span class="dot ${u.status}"></span> <b>${esc(u.name)}</b><br><span class="small muted">${esc(u.email)}</span></td>
+      ${list.map(u => `<tr class="click" data-id="${u.id}"><td><span class="dot ${u.status}"></span> <b>${esc(u.name)}</b>${u.pediu_senha_em ? ' <span class="pill-senha">pediu nova senha</span>' : ''}<br><span class="small muted">${esc(u.email)}</span></td>
         <td>${Z.ROLE[u.role]}</td><td>${u.departments.map(id => esc(Z.lookups.departments.find(d => d.id === id)?.name || '')).join(', ') || '—'}</td>
         <td class="hide-m">${u.max_concurrent}</td><td>${u.active ? 'Ativo' : '<span style="color:var(--red)">Desativado</span>'}</td></tr>`).join('')}</tbody></table></div>`;
     Z.$$('[data-ia]', body).forEach(tr => tr.onclick = () => { escolhido = +tr.dataset.ia; location.hash = '#/mayara'; });
@@ -55,8 +56,22 @@ Z.views.admin = (() => {
         <div class="field">Permissões extras <span class="muted">(administrador tem todas; supervisor tem todas menos configurar o sistema)</span>
           <div class="checks">${perms.map(p => `<label><input type="checkbox" name="perm" value="${p}" ${u?.permissions.includes(p) ? 'checked' : ''}> ${PERM[p] || p}</label>`).join('')}</div></div>
         ${isNew ? '' : `<label class="row"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Usuário ativo (desativar devolve as conversas dele para a fila)</label>`}
+        ${isNew ? '' : `<div class="row" style="flex-wrap:wrap;gap:8px"><button type="button" class="btn" id="prov">Gerar senha provisória</button><span class="small muted">${u.pediu_senha_em ? 'Esta pessoa pediu uma nova senha. ' : ''}A pessoa entra com ela e cria a própria senha no primeiro acesso.</span></div>`}
         <div class="row"><span class="spacer"></span><button class="btn primary">${isNew ? 'Criar usuário' : 'Salvar alterações'}</button></div>
       </form>`, { center: true });
+    Z.olho(m.el);
+    const prov = m.el.querySelector('#prov');
+    if (prov) prov.onclick = Z.guard(async () => {
+      if (!await Z.confirm(`Gerar uma senha provisória para ${u.name}? A senha atual dela deixa de valer.`, 'Gerar senha')) return;
+      const r = await Z.conta('/provisoria', { userId: u.id });
+      m.close();
+      const v = Z.overlay(`<header><h2>Senha provisória de ${esc(r.nome)}</h2>${Z.closeBtn}</header>
+        <p class="small muted">Passe esta senha para a pessoa. Ela entra com o e-mail dela e esta senha, e o sistema pede para criar uma senha nova. Esta tela não mostra a senha de novo.</p>
+        <div class="row" style="gap:8px"><code style="font-size:22px;letter-spacing:.08em;padding:8px 12px;border:1px solid var(--line);border-radius:8px">${esc(r.senha)}</code>
+          <button class="btn" id="copiar">Copiar</button></div>`, { center: true });
+      v.el.querySelector('#copiar').onclick = async () => { try { await navigator.clipboard.writeText(r.senha); Z.toast('Senha copiada.'); } catch { Z.toast('Copie a senha manualmente.', 'err'); } };
+      refresh();
+    });
     m.el.querySelector('#f').onsubmit = Z.guard(async (e) => {
       e.preventDefault(); const f = e.target;
       const body = { name: f.name.value, email: f.email.value, role: f.role.value, max_concurrent: +f.max.value,

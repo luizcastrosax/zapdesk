@@ -270,3 +270,12 @@ svg.chart text { fill: var(--ink-3); font-size: 10px; font-family: var(--font); 
   .hide-m { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Campo de senha com botão de olho */
+.senha-caixa { position: relative; display: block; }
+.senha-caixa .input { width: 100%; padding-right: 42px; }
+.senha-caixa .olho { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; display: grid; place-items: center;
+  border: 0; background: transparent; color: var(--ink-3); border-radius: 6px; cursor: pointer; }
+.senha-caixa .olho:hover { color: var(--ink); background: rgba(127,127,127,.12); }
+.senha-caixa .olho svg { width: 18px; height: 18px; }
+.pill-senha { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: #f59e0b22; color: #d97706; border: 1px solid #f59e0b55; vertical-align: middle; }

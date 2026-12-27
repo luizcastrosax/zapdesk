@@ -24,6 +24,57 @@ Z.api = async (path, opts = {}) => {
   return data;
 };
 
+// Conta do usuário (trocar senha, senha provisória, esqueci a senha): função zapdesk-conta.
+Z.conta = async (path, body) => {
+  const headers = { 'Content-Type': 'application/json' };
+  if (Z.token) headers.Authorization = 'Bearer ' + Z.token;
+  const res = await fetch(Z.API.replace('/zapdesk-api/api', '/zapdesk-conta') + path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Falha na operação');
+  return data;
+};
+
+// Botão de olho em todo campo de senha dentro de "raiz": mostra e esconde o que foi digitado.
+const OLHO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const OLHO_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.8 9.8 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+Z.olho = (raiz = document) => {
+  raiz.querySelectorAll('input[type=password]:not([data-olho])').forEach(inp => {
+    inp.dataset.olho = '1';
+    const caixa = document.createElement('span'); caixa.className = 'senha-caixa';
+    inp.replaceWith(caixa); caixa.append(inp);
+    const bt = document.createElement('button'); bt.type = 'button'; bt.className = 'olho'; bt.innerHTML = OLHO;
+    bt.setAttribute('aria-label', 'Mostrar senha'); bt.title = 'Mostrar senha';
+    bt.onclick = () => { const ver = inp.type === 'password'; inp.type = ver ? 'text' : 'password'; bt.innerHTML = ver ? OLHO_X : OLHO;
+      bt.title = ver ? 'Esconder senha' : 'Mostrar senha'; bt.setAttribute('aria-label', bt.title); inp.focus(); };
+    caixa.append(bt);
+  });
+};
+
+// Trocar a própria senha. obrigatorio = senha provisória: não pede a atual e não deixa fechar sem trocar.
+Z.trocarSenha = (obrigatorio = false) => new Promise((resolve) => {
+  const m = Z.overlay(`<header><h2>${obrigatorio ? 'Crie a sua senha' : 'Trocar minha senha'}</h2>${obrigatorio ? '' : Z.closeBtn}</header>
+    <form class="stack" id="fs">
+      ${obrigatorio ? '<p class="small muted">Você entrou com uma senha provisória. Crie agora a sua senha pessoal para continuar.</p>'
+        : '<label class="field">Senha atual<input class="input" type="password" name="atual" required autocomplete="current-password"></label>'}
+      <label class="field">Nova senha (mínimo 6 caracteres)<input class="input" type="password" name="nova" required minlength="6" autocomplete="new-password"></label>
+      <label class="field">Repita a nova senha<input class="input" type="password" name="conf" required minlength="6" autocomplete="new-password"></label>
+      <div class="err" id="es"></div>
+      <div class="row"><span class="spacer"></span><button class="btn primary">Salvar nova senha</button></div>
+    </form>`, { center: true });
+  const ov = m.el.closest('.overlay');
+  if (obrigatorio) {   // não fecha clicando fora nem com Esc
+    ov.addEventListener('mousedown', (e) => { if (e.target === ov) e.stopImmediatePropagation(); }, true);
+    ov.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
+  }
+  Z.olho(m.el);
+  m.el.querySelector('#fs').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target, err = m.el.querySelector('#es'); err.textContent = '';
+    if (f.nova.value !== f.conf.value) { err.textContent = 'As duas senhas não estão iguais.'; return; }
+    try { await Z.conta('/trocar', { atual: f.atual?.value || '', nova: f.nova.value }); m.close(); Z.toast('Senha alterada.'); resolve(true); }
+    catch (x) { err.textContent = x.message; }
+  };
+});
+
 Z.download = async (path, filename) => {
   const res = await fetch(Z.API + path, { headers: { Authorization: 'Bearer ' + Z.token } });
   if (!res.ok) return Z.toast('Não foi possível gerar o arquivo.', 'err');
@@ -148,6 +199,7 @@ Z.icon = {
   team: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h11v8H8l-4 3z"/><path d="M15 9h5v8l-3-2h-6v-2"/></svg>',
   dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
   admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>',
+  chave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>',
 };
 
