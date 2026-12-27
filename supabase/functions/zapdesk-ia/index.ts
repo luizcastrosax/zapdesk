@@ -25,9 +25,10 @@ function preencher(texto: string, pecas: Peca[], ag: any, falaCliente = '') {
   const erros: string[] = [], precos: Record<string, Record<string, string>> = {};
   if (ag.dados === 'precos_horizontal') {
     if (/R\$|\breais\b/i.test(texto)) erros.push('você escreveu valor em dinheiro à mão; use somente os marcadores');
-  } else {   // sem tabela: só pode repetir valor que o próprio cliente disse, e nunca um percentual
+  } else {   // sem tabela: só pode citar valor que o cliente disse ou que está no conhecimento oficial do agente; nunca percentual
     if (/\d\s*%|por cento/i.test(texto)) erros.push('não cite percentual');
-    const ditos = new Set((falaCliente.match(/\d[\d.,]*/g) ?? []).map(n => n.replace(/[.,]\d{2}$/, '').replace(/\D/g, '')));
+    const fonte = falaCliente + ' ' + (ag.conhecimento ?? '');
+    const ditos = new Set((fonte.match(/\d[\d.,]*/g) ?? []).map(n => n.replace(/[.,]+$/, '').replace(/[.,]\d{2}$/, '').replace(/\D/g, '')));
     for (const m of texto.matchAll(/R\$\s*(\d[\d.,]*)|(\d[\d.,]*)\s*reais/gi)) if (!ditos.has((m[1] ?? m[2]).replace(/[.,]+$/, '').replace(/[.,]\d{2}$/, '').replace(/\D/g, ''))) erros.push('você citou um valor que o cliente não disse');
   }
   const out = texto.replace(/\{\{\s*(preco|total|entrada)\s*\|\s*([^|}]+?)\s*\|\s*(\d+)\s*\}\}/g, (_, tipo, nome, qs) => {
