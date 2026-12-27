@@ -46,7 +46,7 @@ function preencher(texto: string, pecas: Peca[], ag: any, falaCliente = '') {
 }
 const NOME_PRECO: Record<string, string> = { preco: 'por peça', total: 'total', entrada: 'entrada' };
 const anotar = (l: Record<string, Record<string, string>>[]) => l.flatMap(p => Object.entries(p)).map(([k, v]) =>
-  `📌 ${k}\n` + ['preco', 'total', 'entrada'].filter(t => v[t]).map(t => `${v[t]} ${NOME_PRECO[t]}`).join(' · ')).join('\n');
+  `${k}\n` + ['preco', 'total', 'entrada'].filter(t => v[t]).map(t => `${v[t]} ${NOME_PRECO[t]}`).join(' · ')).join('\n');
 
 // ---------- Áudio ----------
 const MODELOS_VOZ = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts'];
@@ -219,12 +219,12 @@ ${regras}
 TEXTO OU ÁUDIO
 Mensagens marcadas com [mandou áudio] foram faladas pelo cliente; você entende o que ele disse. Nunca escreva essa marca.
 A última mensagem do cliente veio em ${x.type === 'audio' ? 'ÁUDIO: use formato = audio, a não ser que ele peça por escrito ou diga que não pode ouvir' : 'TEXTO: use formato = texto, a não ser que ele peça que você mande áudio'}.
-Quando o formato for audio, escreva como se fala: frases curtas e naturais, sem lista, sem emoji, sem símbolos, no máximo umas 50 palavras.
+Quando o formato for audio, escreva como se fala: frases curtas e naturais, sem lista, sem símbolos, no máximo umas 50 palavras.
 
 PASSE PARA UM HUMANO (passar_humano = true) quando a pessoa: ${x.passar_quando}
 Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo.
 
-${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é a ${x.nome}, da ${x.empresa} 😊"), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
+${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é a ${x.nome}, da ${x.empresa}."), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
 Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (horário de Maceió).`;
 
   const falaCliente = hist.filter((m: any) => m.direction === 'in').map((m: any) => m.body ?? '').join(' ');
@@ -258,6 +258,9 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       await sql`insert into ia_conversas (conversation_id) values (${conv}) on conflict do nothing`;
       // Uma mensagem só por resposta: a Meta conta cada mensagem na cota grátis mensal.
       let final = feitas.map((f: any) => f.out).join('\n\n');
+      // Sem emoji nas respostas das atendentes (pedido do Luiz): remove qualquer emoji que escape das instruções.
+      const EMO = '[\\p{Extended_Pictographic}\\u{1F1E6}-\\u{1F1FF}\\u{FE0F}\\u{200D}\\u{20E3}]';
+      final = final.replace(new RegExp(`(?<=[\\p{L}\\d])\\s*${EMO}+\\s*(?=\\p{Lu})`, 'gu'), '. ').replace(new RegExp(EMO, 'gu'), '').replace(/[ \t]+([.,!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
       const voz = o.formato === 'audio' ? await falar(cofre.valor, final, x.voz) : null;
       if (voz?.erro) erro = 'voz: ' + voz.erro.slice(0, 250);   // sem cota de voz: a resposta sai por escrito
       // Espera o tempo humano antes de enviar; se o cliente escreveu de novo ou a equipe assumiu, descarta.
