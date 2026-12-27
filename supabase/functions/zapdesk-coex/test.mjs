@@ -35,3 +35,7 @@ test('onboarding verifies existing app, then subscribes',async t=>{
  await assert.rejects(connect(args,k=>config[k],()=>events.push('bad')));
  assert.equal(events.length,2);
 });
+import {profile,supervised} from './logic.js';
+test('distinct agent workspace',()=>{assert.notEqual(profile('horizontal').slot,profile('igreen').slot);assert.equal(profile('igreen').agent,'Luiz Castro');assert.throws(()=>profile('other'))});
+test('supervision stores inbound without dispatch',()=>assert.equal(supervised({entry:[{id:'1',changes:[normal]}]},'1','22')[0].data.direction,'in'));
+test('reject wrong live number and unbound channel',()=>{for(const id of ['33',undefined])assert.throws(()=>supervised({entry:[{id:'1',changes:[normal]}]},'1',id))});

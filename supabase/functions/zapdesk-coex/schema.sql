@@ -16,7 +16,9 @@ create table if not exists zd_bridge.sync(
  channel text not null,kind text not null,actor integer not null,status text not null,
  started_at timestamptz default now(),primary key(channel,kind));
 create table if not exists zd_bridge.binding(
- slot integer primary key check(slot=1),channel text unique not null,waba text not null,
+ slot integer primary key check(slot in (1,2)),channel text unique not null,waba text not null,
  secret bytea not null,actor integer not null,created_at timestamptz default now());
+alter table zd_bridge.binding drop constraint if exists binding_slot_check;
+alter table zd_bridge.binding add constraint binding_slot_check check(slot in (1,2));
 revoke all on all tables in schema zd_bridge from public,anon,authenticated;
 commit;

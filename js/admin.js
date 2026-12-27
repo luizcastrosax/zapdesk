@@ -97,7 +97,7 @@ Z.views.admin = (() => {
   function channels(body) {
     const base = Z.API.replace(/\/api$/, '');
     body.innerHTML = `<div class="card pad stack" style="margin-bottom:12px">
-        <h3>Como conectar um número oficial</h3><a href="./coex.html">Coexistência e conhecimento da Mayara</a><p>Para coexistência, use o cadastro específico acima. As instruções seguintes são para a integração direta.</p>
+        <h3>Como conectar um número oficial</h3><a href="./coex.html">Coexistência e conhecimento · Mayara e Luiz Castro</a><p>Para coexistência, use o cadastro específico acima. As instruções seguintes são para a integração direta.</p>
         <p class="small" style="margin:0">No Meta for Developers, crie um app do tipo Business com o produto WhatsApp, adicione o número e gere um token permanente de usuário do sistema.
           Cadastre o <b>ID do número</b> e o <b>token</b> abaixo. Em Webhooks, use a URL de retorno <b>${esc(base)}/webhook/whatsapp</b> e o token de verificação definido em WA_VERIFY_TOKEN no .env, assinando o campo <b>messages</b>.
           Números sem token funcionam em modo simulado, para treino.</p></div>
@@ -250,7 +250,7 @@ Z.views.admin = (() => {
   }
 
   // Cada atendente de IA tem um canal chamado "Nome (treino)".
-  const EMPRESA = { Mayara: 'Horizontal', Rafaela: 'iGreen · Radar Energia' };
+  const EMPRESA = { Mayara: 'Horizontal', 'Luiz Castro': 'iGreen Energy · Radar Energia' };
   const agentes = () => Z.lookups.channels.filter(c => / \(treino\)$/.test(c.name)).map(c => ({ id: c.id, nome: c.name.replace(/ \(treino\)$/, '') }));
   let escolhido = null;
 
@@ -267,7 +267,7 @@ Z.views.admin = (() => {
       <div class="row pad" style="padding:10px 14px;border-bottom:1px solid var(--line)"><b>${esc(canal.nome)} · treino</b><span class="spacer"></span><button class="btn sm" id="novo">Novo cliente</button></div>
       <div class="msgs" id="tmsgs" style="padding:14px"></div>
       <form class="row" id="tf" style="padding:10px;border-top:1px solid var(--line)"><input class="input" id="tx" style="flex:1" placeholder="Escreva como se fosse o cliente" autocomplete="off" aria-label="Mensagem do cliente"><button type="button" class="btn" id="mic" aria-label="Gravar áudio">🎤</button><button class="btn primary" id="env">Enviar</button></form></div>
-      <p class="small muted" style="max-width:560px">Nada aqui chega a cliente real. As conversas ficam também no Atendimento, com a nota do que a ${esc(canal.nome)} passou para a equipe.</p>`;
+      <p class="small muted" style="max-width:560px">Nada aqui chega a cliente real. As conversas ficam também no Atendimento, com a nota do que ${esc(canal.nome)} passou para a equipe.</p>`;
     Z.$$('[data-ag]', body).forEach(b => b.onclick = () => { escolhido = +b.dataset.ag; ia(body); });
     const box = Z.$('#tmsgs', body);
     const vazio = () => { box.innerHTML = `<div class="msg system">${canal.nome === 'Mayara' ? 'Pergunte preço, prazo, tecido, endereço.' : 'Pergunte sobre desconto na conta de luz, Telecom ou o Summit.'} Escreva ou grave um áudio no 🎤.</div>`; };
@@ -331,6 +331,6 @@ Z.views.admin = (() => {
     Z.$$('[data-del]', body).forEach(b => b.onclick = Z.guard(() => del(rows[+b.dataset.del])));
   }
 
-  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Atendentes de IA</h1></div><p class="small muted">Em treino: elas ainda não respondem clientes reais.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
+  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Atendentes de IA</h1></div><p class="small muted">Em treino: os assistentes ainda não respondem clientes reais.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
   return { mount, unmount() {} };
 })();

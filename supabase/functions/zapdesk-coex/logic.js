@@ -65,3 +65,25 @@ export function syncBody(type){
   if(!['smb_app_state_sync','history'].includes(type)) throw Error('sync');
   return {messaging_product:'whatsapp',sync_type:type};
 }
+
+export function profile(slug){
+ if(slug==='horizontal')return {slot:1,prefix:'HZ_',agent:'Mayara',company:'Horizontal',end:'4745'};
+ if(slug==='igreen')return {slot:2,prefix:'IG_',agent:'Luiz Castro',company:'iGreen Energy',end:'2238'};
+ throw Error('unknown workspace');
+}
+export function supervised(payload,waba,channel){
+ if(!channel||!waba)throw Error('not bound');
+ for(const e of payload.entry)for(const c of e.changes){
+  if(e.id!==waba||c.value.metadata?.phone_number_id!==channel)throw Error('channel mismatch');
+ }
+ const {records,forward}=split(payload,waba,channel);
+ for(const entry of forward?.entry||[])for(const change of entry.changes){
+  if(change.field!=='messages')continue;
+  for(const m of change.value.messages||[]){
+   if(!m.id||!digits(m.from)||!Number.isSafeInteger(Number(m.timestamp)))throw Error('invalid message');
+   records.push({kind:'message',key:m.id,peer:digits(m.from),at:Number(m.timestamp),data:{
+    direction:'in',type:m.type,text:m.text?.body??m[m.type]?.caption??'',media:m[m.type]?.id??null}});
+  }
+ }
+ return records;
+}

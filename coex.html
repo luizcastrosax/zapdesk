@@ -1,14 +1,14 @@
 <!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Horizontal · Conhecimento e coexistência</title>
+<title>ZapDesk · Conhecimento e coexistência</title>
 <style>body{font:16px/1.5 system-ui;background:#f1f6f5;color:#14312f;margin:4vh auto;padding:0 16px;max-width:860px}section{background:white;border-radius:15px;padding:22px;margin-bottom:14px}button,a{color:#07594d}button{border:1px solid #96b9af;background:#eefaf7;border-radius:8px;cursor:pointer;padding:11px;margin:4px}textarea,input:not([type=checkbox]){box-sizing:border-box;width:100%;padding:10px;margin:5px 0;font:inherit}pre,p{white-space:pre-wrap;overflow-wrap:anywhere}h2{margin:0;font-size:20px}#alert{color:#982400;position:sticky;top:0;background:white}small{color:#546563}</style>
-<a href="./#/admin/channels">← Números do ZapDesk</a><h1>Horizontal · Mayara</h1><p role="alert" id="alert"></p>
+<a href="./#/admin/channels">← Números do ZapDesk</a><nav><a href="?canal=horizontal">Mayara · Horizontal</a> | <a href="?canal=igreen">Luiz Castro · iGreen Energy</a></nav><h1 id="agent"></h1><p role="alert" id="alert"></p>
 <section hidden id="setup"><h2>Vincular WhatsApp Business</h2><p>Confirme o backup e a elegibilidade antes de iniciar. Concluir autoriza a vinculação do número configurado e a inscrição do aplicativo na conta da Meta. A sincronização será solicitada separadamente.</p><button disabled id="connect">Continuar com a Meta</button></section>
 <main hidden id="panel">
 <section><h2>Copiloto comercial</h2><p>Rascunho para revisão. Nenhuma mensagem será enviada ao cliente.</p>
 <textarea id="question" maxlength="600" placeholder="Pergunta comercial sem dados pessoais"></textarea>
 <label><input type="checkbox" id="external" disabled> Usar Gemini e compartilhar a pergunta e até três fontes aprovadas</label>
 <button id="draft">Consultar</button><pre id="result"></pre></section>
-<section><h2>Conhecimento da Horizontal</h2><p>Cadastre uma orientação sem dados do cliente. Confira validade, preço e origem antes de aprovar.</p>
+<section><h2>Conhecimento aprovado</h2><p>Cadastre uma orientação sem dados do cliente. Confira validade, preço e origem antes de aprovar.</p>
 <input id="title" maxlength="180" placeholder="Assunto e fonte"><textarea id="answer" maxlength="3000" placeholder="Orientação revisada"></textarea><button id="add">Salvar como pendente</button><div id="docs"></div></section>
 <section><h2>Arquivo do aplicativo</h2><p>Somente histórico e mensagens espelhadas do celular. As mídias têm apenas referência. O conteúdo não treina a IA automaticamente.</p>
 <input id="peer" placeholder="Número do cliente com DDI e DDD"><button id="find">Consultar últimas 100</button><pre id="messages"></pre></section>
@@ -18,7 +18,7 @@
 <pre id="state"></pre><button id="refresh">Atualizar</button><button id="contacts">1. Solicitar contatos</button><button id="history">2. Solicitar histórico</button></section></main>
 <script type="module">
 const el=id=>document.getElementById(id);
-const endpoint='https://ekhfnkwmphktbjqxlfub.supabase.co/functions/v1/zapdesk-coex';
+const slug=new URLSearchParams(location.search).get('canal')||'horizontal';if(!['horizontal','igreen'].includes(slug))throw Error('Canal inválido');el('agent').textContent=slug==='horizontal'?'Mayara · Horizontal':'Luiz Castro · iGreen Energy';const endpoint='https://ekhfnkwmphktbjqxlfub.supabase.co/functions/v1/zapdesk-coex/'+slug;
 async function api(op,data={}){
  const res=await fetch(endpoint+'/'+op,{method:'POST',headers:{Authorization:'Bearer '+localStorage.getItem('zd_token'),'Content-Type':'application/json'},body:JSON.stringify(data)});
  if(!res.ok)throw Error('Operação indisponível ('+res.status+'). Confira sessão, configuração e estado do canal antes de repetir.');
