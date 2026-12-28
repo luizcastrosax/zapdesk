@@ -3,12 +3,77 @@ Z.views.inbox = (() => {
   const S = { box: 'mine', filters: {}, list: [], counts: {}, cur: null, msgs: [], mode: 'reply', root: null, offs: [], timer: null, reloadT: null };
   const { esc } = Z;
 
+
+  function igDesk(){
+    const d=document.createElement('dialog');
+    d.style.cssText='margin:auto;width:min(820px,96vw);max-height:94dvh;padding:18px;border:1px solid #aacbc4;border-radius:16px;background:#f2f8f7;color:#123735;overflow:auto';
+    d.setAttribute('aria-label','iGreen Energy');
+    d.innerHTML='<style>.igtools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.igtools button{background:#12675b;color:white;border:0;padding:10px;border-radius:8px;cursor:pointer}.igtools button:disabled{opacity:.5}.igfield{width:100%;padding:10px;background:white;color:#123735;border:1px solid #acc8c4;border-radius:8px;box-sizing:border-box}</style><div class="igtools"><b style="margin-right:auto">iGreen Energy · Luiz Castro</b><button id="reload">Atualizar</button><button id="exit">Fechar</button></div><small>WhatsApp · final 2238 · Revisão humana</small><p role="status"></p><select class="igfield" aria-label="Conversa"></select><div id="thread" style="max-height:34vh;overflow:auto"></div><div class="igtools"><button id="suggest">Sugerir resposta</button><button id="older">Mais antigas</button></div><div id="refs"></div><textarea class="igfield" rows="4" aria-label="Resposta" placeholder="Revise ou escreva a resposta"></textarea><div class="igtools"><button id="copy">Copiar</button><button id="wa">Abrir no WhatsApp</button></div><small>Confira a conta de origem da iGreen e o destinatário antes de enviar.</small>';
+    document.body.append(d);d.showModal();
+    const $=s=>d.querySelector(s),list=$('select'),area=$('textarea'),status=$('[role=status]'),thread=$('#thread'),refs=$('#refs');
+    const groups=new Map(),drafts=new Map();
+    let rows=[],cur=[],prev='',seq=0,busy=false;
+    async function call(op,data){
+      const r=await fetch(Z.API.replace('/zapdesk-api/api','/zapdesk-coex/igreen/')+op,{method:'POST',headers:{Authorization:'Bearer '+Z.token,'Content-Type':'application/json'},body:JSON.stringify(data)});
+      if(!r.ok)throw Error([401,403].includes(r.status)?'Entre como administrador autorizado da iGreen.':'Falha na consulta. Tente atualizar.');
+      return r.json()
+    }
+    const inbound=()=>cur.find(r=>r.kind==='message.received'&&r.message?.content?.body);
+    function draw(){
+      seq++;if(prev)drafts.set(prev,area.value);prev=list.value;area.value=drafts.get(prev)||'';refs.replaceChildren();
+      cur=groups.get(prev)||[];thread.replaceChildren();
+      for(const r of [...cur].reverse()){
+        const a=document.createElement('div'),b=document.createElement('small'),incoming=r.kind==='message.received';
+        a.style.cssText='padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;border-radius:10px;background:'+(incoming?'white':'#d3f1e5');
+        b.textContent=(incoming?'Cliente':r.kind==='message.echo'?'Celular':'Atendimento')+' · '+new Date(r.received_at).toLocaleString('pt-BR');
+        a.append(b,document.createElement('br'),document.createTextNode(r.message?.content?.body||'['+(r.message?.type||'Anexo')+']'));thread.append(a);
+      }
+      thread.scrollTop=thread.scrollHeight;$('#suggest').disabled=!inbound()
+    }
+    async function refresh(older=false){
+      if(busy)return;busy=true;status.textContent='Consultando…';
+      try{
+        const page=await call('cosend-inbox',older?{before:rows.at(-1)?.received_at}:{});
+        if(!d.open)return;
+        rows=older?rows.concat(page):page;groups.clear();list.replaceChildren();
+        for(const r of rows){
+          const m=r.message||{},key=m.conversation_id||m.contact_id||r.event_id;
+          if(!groups.has(key)){groups.set(key,[]);list.add(new Option([m.contact?.name,m.contact?.phone].filter(Boolean).join(' · ')||key,key))}
+          groups.get(key).push(r)
+        }
+        if(groups.has(prev))list.value=prev;
+        $('#older').disabled=page.length<50;status.textContent=rows.length?groups.size+' conversa(s) · '+rows.length+' mensagem(ns)':'Nenhuma mensagem desde a conexão.';draw()
+      }catch(e){status.textContent=e.message}finally{busy=false}
+    }
+    list.onchange=draw;$('#reload').onclick=()=>refresh();$('#older').onclick=()=>refresh(true);
+    $('#suggest').onclick=async()=>{
+      const r=inbound();if(!r)return;
+      const turn=++seq,old=area.value;refs.textContent='Consultando a base da iGreen…';
+      try{
+        const res=await call('cosend-draft',{event:r.event_id});if(turn!==seq||!d.open)return;
+        refs.textContent=res.mode;
+        for(const s of res.sources||[]){const el=document.createElement('details'),head=document.createElement('summary');head.textContent='Base iGreen · linha '+s.line;el.append(head,document.createTextNode(s.text));refs.append(el)}
+        if(res.draft&&area.value===old&&(!old||confirm('Substituir seu rascunho?')))area.value=res.draft
+      }catch(e){refs.textContent=e.message}
+    };
+    $('#copy').onclick=async()=>{if(!area.value.trim())return;try{await navigator.clipboard.writeText(area.value);status.textContent='Resposta copiada.'}catch{area.select();status.textContent='Copie o texto selecionado.'}};
+    $('#wa').onclick=()=>{
+      const phone=String(cur.find(r=>r.message?.contact?.phone)?.message.contact.phone||'').replace(/\D/g,'');
+      if(!/^[1-9]\d{9,14}$/.test(phone)||!area.value.trim()){status.textContent='Confira o número e preencha a resposta.';return}
+      if(confirm('Abrir conversa com +'+phone+'? Use o WhatsApp da iGreen.'))window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(area.value.trim()),'_blank','noopener,noreferrer')
+    };
+    $('#exit').onclick=()=>d.close();d.onclose=()=>{clearInterval(timer);d.remove()};
+    const timer=setInterval(()=>{if(!Z.token||!S.root?.isConnected||!S.root.querySelector('#greenDesk'))d.close()},1500);
+    refresh()
+  }
+
   function mount(root, params) {
     S.root = root;
     if (params.id) S.pendingOpen = +params.id;
     root.innerHTML = `<div class="inbox" id="ibx">
       <div class="list">
         <div class="top">
+          ${Z.me?.role==='admin'?'<button class="btn primary" id="greenDesk" style="width:100%;margin-bottom:8px">iGreen · WhatsApp · Luiz Castro</button>':''}
           <div class="tabs" role="tablist">
             <button data-box="mine">Minhas <span class="badge hidden" id="c-mine"></span></button>
             <button data-box="queue">Fila <span class="badge amber hidden" id="c-queue"></span></button>
@@ -36,6 +101,7 @@ Z.views.inbox = (() => {
 
     Z.$$('[data-box]', root).forEach(b => b.onclick = () => { S.box = b.dataset.box; load(); });
     let qT; Z.$('#q', root).oninput = (e) => { clearTimeout(qT); qT = setTimeout(() => { S.filters.q = e.target.value.trim(); load(); }, 250); };
+    const greenDesk=root.querySelector('#greenDesk');if(greenDesk)greenDesk.onclick=igDesk;
     Z.$('#ftoggle', root).onclick = (e) => { const f = Z.$('#filters', root); f.classList.toggle('hidden'); e.target.setAttribute('aria-expanded', !f.classList.contains('hidden')); };
     Z.$$('[data-f]', root).forEach(el => el.onchange = () => { S.filters[el.dataset.f] = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value; load(); });
     Z.$('#fclear', root).onclick = () => { S.filters = { q: S.filters.q }; Z.$$('[data-f]', root).forEach(el => el.type === 'checkbox' ? el.checked = false : el.value = ''); load(); };
