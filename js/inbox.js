@@ -8,7 +8,7 @@ Z.views.inbox = (() => {
     const d=document.createElement('dialog');
     d.style.cssText='margin:auto;width:min(820px,96vw);max-height:94dvh;padding:18px;border:1px solid #aacbc4;border-radius:16px;background:#f2f8f7;color:#123735;overflow:auto';
     d.setAttribute('aria-label','iGreen Energy');
-    d.innerHTML='<style>.igtools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.igtools button{background:#12675b;color:white;border:0;padding:10px;border-radius:8px;cursor:pointer}.igtools button:disabled{opacity:.5}.igfield{width:100%;padding:10px;background:white;color:#123735;border:1px solid #acc8c4;border-radius:8px;box-sizing:border-box}</style><div class="igtools"><b style="margin-right:auto">iGreen Energy · Luiz Castro</b><button id="reload">Atualizar</button><button id="exit">Fechar</button></div><small>WhatsApp · final 2238 · Revisão humana</small><p role="status"></p><select class="igfield" aria-label="Conversa"></select><div id="thread" style="max-height:34vh;overflow:auto"></div><div class="igtools"><button id="suggest">Sugerir resposta</button><button id="older">Mais antigas</button></div><div id="refs"></div><textarea class="igfield" rows="4" aria-label="Resposta" placeholder="Revise ou escreva a resposta"></textarea><div class="igtools"><button id="copy">Copiar</button><button id="wa">Abrir no WhatsApp</button></div><small>Confira a conta de origem da iGreen e o destinatário antes de enviar.</small>';
+    d.innerHTML='<style>.igtools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.igtools button{background:#12675b;color:white;border:0;padding:10px;border-radius:8px;cursor:pointer}.igtools button:disabled{opacity:.5}.igfield{width:100%;padding:10px;background:white;color:#123735;border:1px solid #acc8c4;border-radius:8px;box-sizing:border-box}</style><div class="igtools"><b style="margin-right:auto">iGreen Energy · Luiz Castro</b><button id="reload">Atualizar</button><button id="exit">Fechar</button></div><small>WhatsApp · final 2238 · Atualização a cada 15 s · Revise antes de enviar</small><p role="status"></p><select class="igfield" aria-label="Conversa"></select><div id="thread" style="max-height:34vh;overflow:auto"></div><div class="igtools"><button id="suggest">Sugerir resposta</button><button id="older">Mais antigas</button></div><div id="refs"></div><textarea class="igfield" rows="4" aria-label="Resposta" placeholder="Revise ou escreva a resposta"></textarea><div class="igtools"><button id="copy">Copiar</button><button id="wa">Abrir no WhatsApp</button></div><small>Confira a conta de origem da iGreen e o destinatário antes de enviar.</small>';
     document.body.append(d);d.showModal();
     const $=s=>d.querySelector(s),list=$('select'),area=$('textarea'),status=$('[role=status]'),thread=$('#thread'),refs=$('#refs');
     const groups=new Map(),drafts=new Map();
@@ -30,19 +30,27 @@ Z.views.inbox = (() => {
       }
       thread.scrollTop=thread.scrollHeight;$('#suggest').disabled=!inbound()
     }
-    async function refresh(older=false){
-      if(busy)return;busy=true;status.textContent='Consultando…';
+    async function refresh(older=false,poll=false){
+      if(busy)return;busy=true;if(!poll)status.textContent='Consultando…';
       try{
         const page=await call('cosend-inbox',older?{before:rows.at(-1)?.received_at}:{});
         if(!d.open)return;
-        rows=older?rows.concat(page):page;groups.clear();list.replaceChildren();
+        const fresh=poll&&page.length&&page[0].event_id!==rows[0]?.event_id;
+        if(poll&&!fresh&&page[0]?.state===rows[0]?.state)return;
+        const last=cur[0]?.event_id,keepScroll=thread.scrollTop;
+        const incoming=page[0]?.message?.conversation_id||page[0]?.message?.contact_id;
+        rows=[...new Map((older?rows.concat(page):poll?page.concat(rows):page).map(r=>[r.event_id,r])).values()];
+        groups.clear();list.replaceChildren();
         for(const r of rows){
           const m=r.message||{},key=m.conversation_id||m.contact_id||r.event_id;
           if(!groups.has(key)){groups.set(key,[]);list.add(new Option([m.contact?.name,m.contact?.phone].filter(Boolean).join(' · ')||key,key))}
           groups.get(key).push(r)
         }
         if(groups.has(prev))list.value=prev;
-        $('#older').disabled=page.length<50;status.textContent=rows.length?groups.size+' conversa(s) · '+rows.length+' mensagem(ns)':'Nenhuma mensagem desde a conexão.';draw()
+        if(!poll)$('#older').disabled=page.length<50;
+        status.textContent=(fresh&&prev!==incoming?'Nova atividade · confira a primeira conversa. ':'')+(rows.length?groups.size+' conversa(s) · '+rows.length+' mensagem(ns)':'Nenhuma mensagem desde a conexão.');
+        if(poll&&prev===list.value&&groups.get(prev)?.[0]?.event_id===last)return;
+        draw();if(older)thread.scrollTop=keepScroll;
       }catch(e){status.textContent=e.message}finally{busy=false}
     }
     list.onchange=draw;$('#reload').onclick=()=>refresh();$('#older').onclick=()=>refresh(true);
@@ -62,7 +70,8 @@ Z.views.inbox = (() => {
       if(!/^[1-9]\d{9,14}$/.test(phone)||!area.value.trim()){status.textContent='Confira o número e preencha a resposta.';return}
       if(confirm('Abrir conversa com +'+phone+'? Use o WhatsApp da iGreen.'))window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(area.value.trim()),'_blank','noopener,noreferrer')
     };
-    $('#exit').onclick=()=>d.close();d.onclose=()=>{clearInterval(timer);d.remove()};
+    $('#exit').onclick=()=>d.close();d.onclose=()=>{clearInterval(timer);clearInterval(watcher);d.remove()};
+    const watcher=setInterval(()=>{if(d.open&&!document.hidden)refresh(false,true)},15000);
     const timer=setInterval(()=>{if(!Z.token||!S.root?.isConnected||!S.root.querySelector('#greenDesk'))d.close()},1500);
     refresh()
   }
