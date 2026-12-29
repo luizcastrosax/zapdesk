@@ -2,6 +2,7 @@
 // em canal com agente ativo. Preço nunca sai da cabeça da IA: ela escreve marcadores e o código preenche pela tabela do Radar.
 import postgres from 'npm:postgres@3.4.5';
 import { jwtVerify } from 'npm:jose@5.9.6';
+import { rotaBiblioteca, trechosAprovados, ErroBiblioteca } from './biblioteca.ts';
 import { Mp3Encoder } from 'npm:@breezystack/lamejs@1.2.7';
 const num = { to: 20, from: [20, 1700], parse: (x: string) => Number(x), serialize: (x: unknown) => String(x) };
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2, idle_timeout: 20, connection: { search_path: 'zapdesk' }, types: { bigint: num } });
@@ -242,12 +243,14 @@ Exemplo: "Fechando a produção de 300 peças, o Essencial dos 3 modelos cai par
       `- ${k.nome}: ${[k.titulo, k.subtitulo, k.evento_data && 'data ' + k.evento_data.split('-').reverse().join('/'), k.evento_inicio && 'início ' + k.evento_inicio, k.produto === 'summit' || k.evento_data ? 'local ' + (k.evento_local || 'a confirmar') : '', k.regiao].filter(Boolean).join(' | ')}`).join('\n')
       + '\n\nVALORES: não escreva percentual nenhum e só repita valor em dinheiro que o próprio cliente disse.';
   }
+  // Biblioteca: só material aprovado e dentro da validade, escolhido pelo que o cliente falou por último.
+  const biblio = await trechosAprovados(sql, x.agente_id, hist.filter((m: any) => m.direction === 'in').slice(-3).map((m: any) => m.body ?? '').join(' ')).catch(() => '');
   const system = `${x.instrucoes}
 
 ${x.conhecimento}
 
 ${regras}
-
+${biblio ? '\n' + biblio + '\n' : ''}
 TEXTO OU ÁUDIO
 Mensagens marcadas com [mandou áudio] foram faladas pelo cliente; você entende o que ele disse. Nunca escreva essa marca.
 A última mensagem do cliente veio em ${x.type === 'audio' ? 'ÁUDIO: use formato = audio, a não ser que ele peça por escrito ou diga que não pode ouvir' : 'TEXTO: use formato = texto, a não ser que ele peça que você mande áudio'}.
@@ -343,8 +346,33 @@ async function treinoAudio(req: Request, interno: boolean) {
   return cv.id;
 }
 
+async function admin(req: Request) {
+  const [k] = await sql`select value from settings where key = 'jwt_secret'`;
+  const { payload } = await jwtVerify((req.headers.get('authorization') || '').replace(/^Bearer /, ''), new TextEncoder().encode(k.value), { algorithms: ['HS256'] });
+  const [u] = await sql`select id, role from users where id = ${Number(payload.sub)} and active = 1`;
+  if (u?.role !== 'admin') throw new ErroBiblioteca(403, 'sem permissão');
+  return u.id as number;
+}
+
 Deno.serve(async (req) => {
-  const treino = new URL(req.url).pathname.endsWith('/treino-audio'), og = req.headers.get('origin') || '';
+  const caminho = new URL(req.url).pathname;
+  if (caminho.endsWith('/biblioteca')) {   // Biblioteca de conhecimento (painel, só administrador)
+    const og = req.headers.get('origin') || '';
+    const cors = { 'Access-Control-Allow-Origin': ORIGENS.includes(og) ? og : ORIGENS[0], 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Vary': 'Origin' };
+    if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+    try {
+      let uid: number;
+      try { uid = await admin(req); } catch (e) { throw e instanceof ErroBiblioteca ? e : new ErroBiblioteca(401, 'faça login de novo'); }
+      const [cofre] = await sql`select valor from public.config_privada where chave = 'ia_api_key'`;
+      const r = await rotaBiblioteca(sql, await req.json().catch(() => ({})), uid, cofre?.valor ?? '');
+      return new Response(JSON.stringify(r), { headers: { ...cors, 'Content-Type': 'application/json' } });
+    } catch (e) {
+      const st = e instanceof ErroBiblioteca ? e.status : 500;
+      if (st === 500) console.error('[biblioteca]', e);
+      return new Response(JSON.stringify({ erro: st === 500 ? 'falha na biblioteca' : (e as Error).message }), { status: st, headers: { ...cors, 'Content-Type': 'application/json' } });
+    }
+  }
+  const treino = caminho.endsWith('/treino-audio'), og = req.headers.get('origin') || '';
   const cors = { 'Access-Control-Allow-Origin': ORIGENS.includes(og) ? og : ORIGENS[0], 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'POST' };
   if (treino && req.method === 'OPTIONS') return new Response(null, { headers: cors });
   const [s] = await sql`select value from settings where key = 'ia_secret'`;
