@@ -110,9 +110,21 @@ async function connect(args,env,save){
 }
 
 import postgres from 'npm:postgres@3.4.5';
-import { COS_ORG, COS_CONN, COS_LICENSE_MSG } from './ids.ts';
+import { COS_ORG, COS_CONN, COS_CONN_HZ, COS_LICENSE_MSG } from './ids.ts';
 
 const env=k=>Deno.env.get(k)||'';
+// Números da Cosend ligados ao ZapDesk. Cada um com conexão, canal, segredo do webhook e chave próprios: um não responde pelo outro.
+const ZD_NUMEROS={
+ igreen:{conn:COS_CONN,canal:'COSEND-2238',proprio:/^55829?6212238$/,assinatura:'IG_COSEND_SIGNING_SECRET',leitura:'IG_COSEND_CONTEXT_KEY',envio:'IG_COSEND_REPLY_KEY'},
+ horizontal:{conn:COS_CONN_HZ,canal:'COSEND-4745',proprio:/^55829?6254745$/,assinatura:'HZ_COSEND_SIGNING_SECRET',leitura:'HZ_COSEND_KEY',envio:'HZ_COSEND_KEY'}
+};
+// Segredo do número: primeiro a variável do servidor (iGreen); se não houver, a tabela protegida zapdesk.settings ('cosend.'+nome).
+async function zdSegredo(nome){
+ const v=Deno.env.get(nome);if(v)return v;
+ const [s]=await db`select value from zapdesk.settings where key=${'cosend.'+nome}`;
+ return s?.value||'';
+}
+const zdPorCanal=pn=>Object.entries(ZD_NUMEROS).find(([,v])=>v.canal===pn)||[];
 const db=postgres(env('SUPABASE_DB_URL'),{prepare:false,max:2,connection:{application_name:'zd_bridge'}});
 const root=env('SUPABASE_URL')+'/functions/v1/zapdesk-api';
 function handler(slug){
@@ -279,12 +291,12 @@ async function igRespond(e){
 // Saída: o banco chama /igreen/zd-enviar para toda mensagem de saída do canal (IA ou equipe pelo painel) e ela vai pelo Cosend.
 // O eco do celular entra com o administrador como autor: o gatilho ia_humano_assumiu pausa a IA naquela conversa.
 const ZD_TESTE=/^5582900000\d{2}$/;   // contatos de teste: passam por tudo, mas nada sai para o WhatsApp
-let zdCanalCache=null;
-async function zdCanal(){
- if(zdCanalCache)return zdCanalCache;
- const [c]=await db`select id, default_department_id from zapdesk.channels where phone_number_id='COSEND-2238' and active=1`;
- if(!c)throw Error('canal iGreen 2238 inexistente');
- return zdCanalCache=c;
+const zdCanalCache={};
+async function zdCanal(pn){
+ if(zdCanalCache[pn])return zdCanalCache[pn];
+ const [c]=await db`select id, default_department_id from zapdesk.channels where phone_number_id=${pn} and active=1`;
+ if(!c)throw Error('canal '+pn+' inexistente');
+ return zdCanalCache[pn]=c;
 }
 async function zdAvisar(convId,message){
  try{
@@ -300,10 +312,10 @@ async function zdAvisar(convId,message){
  }catch(err){console.error('zd-aviso',String(err?.message||err))}
 }
 // Baixa a mídia do Cosend e guarda no ZapDesk: a equipe vê a foto da conta de luz e a IA transcreve o áudio.
-async function zdMidia(m){
+async function zdMidia(m,cfg){
  const url=m.content?.url;if(!url)return null;
  try{
- let r=await fetch(url,{headers:{Authorization:'Bearer '+env('IG_COSEND_CONTEXT_KEY')},signal:AbortSignal.timeout(15000)});
+ let r=await fetch(url,{headers:{Authorization:'Bearer '+(await zdSegredo(cfg.leitura))},signal:AbortSignal.timeout(15000)});
  if(!r.ok)r=await fetch(url,{signal:AbortSignal.timeout(15000)});
  if(!r.ok)return null;
  const buf=new Uint8Array(await r.arrayBuffer());if(!buf.length||buf.length>16e6)return null;
@@ -316,7 +328,7 @@ async function zdMidia(m){
  return {url:env('SUPABASE_URL')+'/storage/v1/object/public/zapdesk-media/'+path,mime};
  }catch{return null}
 }
-async function zdEspelhar(e){
+async function zdEspelhar(e,cfg=ZD_NUMEROS.igreen){
  const m=e.data?.object;if(!m||m.is_group||m.group_id)return;
  if(e.type==='message.sent')return;   // envio feito pela própria ponte: já está no ZapDesk
  const entrada=e.type==='message.received'&&m.direction==='inbound';
@@ -324,10 +336,10 @@ async function zdEspelhar(e){
  if(!entrada&&!eco)return;
  if(['reaction','unsupported'].includes(m.type))return;
  const phone=String(m.contact?.phone||'').replace(/\D/g,'');
- if(!/^55[1-9][0-9]{9,10}$/.test(phone)||/^55829?6212238$/.test(phone))return;
+ if(!/^55[1-9][0-9]{9,10}$/.test(phone)||cfg.proprio.test(phone))return;
  const wamid='cosend.'+m.id;
  if((await db`select 1 from zapdesk.messages where wa_message_id=${wamid}`).length)return;
- const canal=await zdCanal();
+ const canal=await zdCanal(cfg.canal);
  const nome=String(m.contact?.name||'').trim().slice(0,120)||null;
  const [ct]=await db`insert into zapdesk.contacts(wa_id,name) values(${phone},${nome}) on conflict(wa_id) do update set name=coalesce(zapdesk.contacts.name,excluded.name) returning id`;
  let [cv]=await db`select id from zapdesk.conversations where contact_id=${ct.id} and channel_id=${canal.id} and status<>'resolved' order by id desc limit 1`;
@@ -335,7 +347,7 @@ async function zdEspelhar(e){
  let type=m.type,body=null,media=null;
  if(type==='text')body=String(m.content?.body||'');
  else{
- media=await zdMidia(m);
+ media=await zdMidia(m,cfg);
  body=m.content?.caption||(type==='document'?m.content?.filename:null)||null;
  if(!['image','audio','video','document','sticker'].includes(type))type='document';
  }
@@ -349,7 +361,7 @@ async function zdEspelhar(e){
  else await db`update zapdesk.conversations set last_message_at=now(), last_message_preview=${prev} where id=${cv.id}`;
  await zdAvisar(cv.id,msg);
  // Origem do anúncio continua registrada para os relatórios (sem resposta automática de texto pronto).
- if(entrada&&m.type==='text'&&m.conversation_id)igOrigin(m).then(plan=>db`insert into zd_bridge.ig_triage(event_id,conversation,topic,state) values(${e.id},${m.conversation_id},${plan.topic},'ia') on conflict do nothing`).catch(()=>{});
+ if(cfg===ZD_NUMEROS.igreen&&entrada&&m.type==='text'&&m.conversation_id)igOrigin(m).then(plan=>db`insert into zd_bridge.ig_triage(event_id,conversation,topic,state) values(${e.id},${m.conversation_id},${plan.topic},'ia') on conflict do nothing`).catch(()=>{});
 }
 const ZD_VIDEO_LEGENDA={energia:'Vídeo rápido explicando como funciona a economia na conta de luz.',licenciado:'Vídeo de cerca de 8 minutos sobre a oportunidade de ser licenciado iGreen.',institucional:'Vídeo de apresentação da iGreen.'};
 async function zdPonteOk(req){
@@ -369,7 +381,8 @@ async function zdEnviar(req){
  const {id}=await req.json().catch(()=>({}));
  const [x]=await db`select m.*, ct.wa_id, ch.phone_number_id from zapdesk.messages m join zapdesk.conversations c on c.id=m.conversation_id
  join zapdesk.contacts ct on ct.id=c.contact_id join zapdesk.channels ch on ch.id=c.channel_id where m.id=${Number(id)||0}`;
- if(!x||x.direction!=='out'||x.phone_number_id!=='COSEND-2238'||String(x.wa_message_id||'').startsWith('cosend.'))return new Response(null,{status:204});
+ const [nome,cfg]=zdPorCanal(x?.phone_number_id);
+ if(!x||x.direction!=='out'||!cfg||String(x.wa_message_id||'').startsWith('cosend.'))return new Response(null,{status:204});
  const phone=String(x.wa_id).replace(/\D/g,'');
  const videos=[...new Set([...String(x.body||'').matchAll(/\[\[video:([a-z]+)\]\]/gi)].map(v=>v[1].toLowerCase()))];
  const texto=String(x.body||'').replace(/\[\[video:[a-z]+\]\]/gi,'').replace(/\n{3,}/g,'\n\n').trim();
@@ -379,7 +392,7 @@ async function zdEnviar(req){
  if(x.type!=='audio'&&texto)o.caption=texto.slice(0,1000);
  partes.push({type:x.type,[x.type]:o});
  }else if(texto)partes.push({type:'text',text:{body:texto.slice(0,4000)}});
- for(const v of videos.slice(0,1)){
+ for(const v of (nome==='igreen'?videos:[]).slice(0,1)){   // vídeos da iGreen só saem pelo número da iGreen
  if(!Object.hasOwn(igFiles,v))continue;
  const dup=await db`select 1 from zapdesk.messages where conversation_id=${x.conversation_id} and id<>${x.id} and direction='out' and status='sent' and body ilike ${'%[[video:'+v+']]%'}`;
  if(dup.length)continue;   // o mesmo vídeo não vai duas vezes para o mesmo cliente
@@ -390,7 +403,7 @@ async function zdEnviar(req){
  let status='sent',erro=null;
  if(ZD_TESTE.test(phone))erro='teste: não enviado ao WhatsApp ('+partes.map(p=>p.type).join(' + ')+')';
  else{
- const chave=env('IG_COSEND_REPLY_KEY');
+ const chave=await zdSegredo(cfg.envio);
  if(!chave){status='failed';erro='ponte sem chave de envio do Cosend';}
  else for(let i=0;i<partes.length;i++){
  try{
@@ -409,16 +422,16 @@ async function zdTeste(req){
  if(req.method!=='POST'||!(await zdPonteOk(req)))return new Response(null,{status:401});
  const e=await req.json().catch(()=>null);
  if(!e?.id||!ZD_TESTE.test(String(e.data?.object?.contact?.phone||'').replace(/\D/g,'')))return new Response(null,{status:400});
- await zdEspelhar(e);
+ await zdEspelhar(e,ZD_NUMEROS[e.zd_numero]||ZD_NUMEROS.igreen);
  return Response.json({ok:true});
 }
-async function cosReceive(req){
+async function cosReceive(req,cfg){
  const stop=status=>new Response(null,{status});
  if(req.method!=='POST')return stop(405);
  const parts=(req.headers.get('Cosend-Signature')||'').split(',').map(x=>x.trim());
  const time=parts.find(x=>/^t=\d{10}$/.test(x))?.slice(2);
  if(!time||Math.abs(Date.now()/1000-Number(time))>300)return stop(401);
- const secret=env('IG_COSEND_SIGNING_SECRET');
+ const secret=await zdSegredo(cfg.assinatura);
  if(!secret)return stop(503);
  const bytes=new Uint8Array(await req.arrayBuffer());
  if(bytes.length>2097152)return stop(413);
@@ -432,14 +445,14 @@ async function cosReceive(req){
  }
  if(!ok)return stop(401);
  const e=JSON.parse(new TextDecoder().decode(bytes));
- if(e.organization_id!==COS_ORG||e.connection_id!==cosConnection||e.channel!=='whatsapp')return stop(403);
+ if(e.organization_id!==COS_ORG||e.connection_id!==cfg.conn||e.channel!=='whatsapp')return stop(403);
  if(!['message.received','message.echo','message.sent'].includes(e.type))return stop(204);
  const msg=e.data?.object;
  if(!e.id||!msg?.id)return stop(422);
  await cosInit();
  const inserted=await db`insert into zd_bridge.ig_cosend(event_id, msg_id, kind, payload) values(${e.id},${msg.id},${e.type},${db.json(e)}) on conflict do nothing returning event_id`;
  // Desde 28/12: a triagem de textos prontos (igRespond) foi substituída pelo Luiz Castro (IA) do ZapDesk. Tudo é espelhado no canal "iGreen 2238".
- if(inserted.length){EdgeRuntime.waitUntil(zdEspelhar(e).catch(err=>console.error('zd-espelho',String(err?.message||err))));}
+ if(inserted.length){EdgeRuntime.waitUntil(zdEspelhar(e,cfg).catch(err=>console.error('zd-espelho',String(err?.message||err))));}
  return stop(204);
 }
 let cosReady=false;
@@ -566,7 +579,7 @@ return async req=>{
   const reply=(data,status=200)=>Response.json(data,{status,headers});
   try{
 
-    if(slug==='igreen'&&op==='cosend')return await cosReceive(req);
+    if(op==='cosend'&&ZD_NUMEROS[slug])return await cosReceive(req,ZD_NUMEROS[slug]);
     if(slug==='igreen'&&op==='zd-enviar')return await zdEnviar(req);
     if(slug==='igreen'&&op==='zd-teste')return await zdTeste(req);
     if(op==='whatsapp')return await webhook(req,url);
