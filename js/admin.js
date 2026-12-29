@@ -325,7 +325,7 @@ Z.views.admin = (() => {
 function biblioteca(root,canal){
  const $=s=>root.querySelector(s),call=async(op,params={})=>{const r=await fetch(Z.API.replace('/zapdesk-api/api','/zapdesk-ia/biblioteca'),{method:'POST',headers:{Authorization:'Bearer '+Z.token,'Content-Type':'application/json'},body:JSON.stringify({canal:canal.id,op,...params})});const j=await r.json();if(!r.ok)throw Error(j.erro||'Falha de acesso');return j};
  let docs=[],current=null,busy=false;
- root.innerHTML=`<summary style="cursor:pointer;font-weight:650">Biblioteca de conhecimento · ${esc(canal.nome)}</summary><section style="display:grid;gap:10px;padding-top:12px"><style>#libzd .librow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}#libzd pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit}#libzd section>*{min-width:0}#libzd .input{max-width:100%}</style>
+ root.innerHTML=`<summary style="cursor:pointer;font-weight:650">Biblioteca de conhecimento · ${esc(canal.nome)}</summary><section style="display:grid;gap:10px;padding-top:12px"><style>#libzd [hidden]{display:none!important}#libzd input:not([type=file]){min-width:0}#libzd .librow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}#libzd pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit}#libzd section>*{min-width:0}#libzd .input{max-width:100%}</style>
  <div class="small muted">Somente materiais aprovados e dentro da validade entram nas respostas. Salve uma nova versão usando o mesmo título.</div>
  <div class="librow"><button class="btn sm" data-op="novo">Novo material</button><button class="btn sm" data-op="sugestoes">Respostas da equipe</button><button class="btn sm" data-op="lacunas">Lacunas</button></div>
  <div id="lista"></div><div id="ideias"></div>
@@ -360,7 +360,7 @@ function biblioteca(root,canal){
  if(op==='usar')return edit({texto:btn.previousElementSibling.textContent});
  if(op==='sugestoes'||op==='lacunas'){const {rows}=await call(op);$('#ideias').innerHTML=rows.map(x=>x.trecho?`<div><pre>${esc(x.trecho)}</pre><button class="btn sm" data-op="usar">Editar como rascunho</button><button class="btn sm" data-op="ocultar">Descartar da tela</button></div>`:`<p>${esc(x.motivo||'Revisão humana')} · ${x.n}</p>`).join('')||'Sem registros disponíveis.';return}
  if(op==='ocultar')btn.parentElement.remove()}
- root.ontoggle=()=>{if(root.open)listar().catch(e=>msg(e.message))};root.onclick=async e=>{const b=e.target.closest('[data-op]');if(!b||busy)return;e.preventDefault();busy=true;b.disabled=true;try{await act(b)}catch(err){msg(err.message)}finally{busy=false;b.disabled=false}}}
+ root.ontoggle=()=>{if(root.open)listar().catch(e=>msg(e.message))};root.onclick=async e=>{const b=e.target.closest('[data-op]');if(!b||b.hidden||busy)return;e.preventDefault();busy=true;b.disabled=true;try{await act(b)}catch(err){msg(err.message)}finally{busy=false;b.disabled=false}}}
   function simpleList(body, { rows, cols, hint, add, edit, del }) {
     body.innerHTML = `<div class="row" style="margin-bottom:12px"><span class="muted small">${hint}</span><span class="spacer"></span><button class="btn primary" id="add">Adicionar</button></div>
       <div class="card"><table class="t"><tbody>${rows.map((r, i) => `<tr><td>${cols(r)}</td><td style="width:1%;white-space:nowrap">
