@@ -43,8 +43,18 @@ function preencher(texto: string, pecas: Peca[], ag: any, falaCliente = '') {
     (precos[`${p.nome} · ${q} peças`] ??= {})[tipo] = v;
     return v;
   });
-  if (/\{\{|\}\}/.test(out)) erros.push('marcador mal escrito');
-  return { out, erros, precos };
+  // Serviços com preço fixo (ex.: private label), da tabela zapdesk.ia_servicos: {{servico|NOME|QUANTIDADE}} = valor x quantidade.
+  const out2 = out.replace(/\{\{\s*servico\s*\|\s*([^|}]+?)\s*\|\s*(\d+)\s*\}\}/g, (_, nome, qs) => {
+    const s = (ag.servicos ?? []).find((x: any) => x.nome.toLowerCase() === nome.toLowerCase()), q = Number(qs);
+    if (!s) { erros.push(`serviço inexistente na tabela: ${nome}`); return ''; }
+    if (q < 1 || q > 50) { erros.push(`quantidade fora do limite para serviço: ${q}`); return ''; }
+    const v = brl(Number(s.valor) * q);
+    const un = s.unidade.replace(/^por /, '');
+    (precos[`${s.nome} · ${q} ${q > 1 ? ({ 'coleção': 'coleções' } as Record<string, string>)[un] ?? un + 's' : un}`] ??= {}).total = v;
+    return v;
+  });
+  if (/\{\{|\}\}/.test(out2)) erros.push('marcador mal escrito');
+  return { out: out2, erros, precos };
 }
 const NOME_PRECO: Record<string, string> = { preco: 'por peça', total: 'total', entrada: 'entrada' };
 const anotar = (l: Record<string, Record<string, string>>[]) => l.flatMap(p => Object.entries(p)).map(([k, v]) =>
@@ -194,6 +204,7 @@ async function responder(msgId: number) {
   const pecas = (precos ? await sql`select nome, tabela from public.hz_pecas where jsonb_typeof(tabela::jsonb) = 'array' order by nome` : []) as unknown as Peca[];
   const marcos = [x.minimo, 30, 50, 100, 300].filter((v: number, i: number, a: number[]) => v <= x.max_ia && a.indexOf(v) === i);
   const tabela = pecas.map(p => `- ${p.nome}: ` + marcos.map((q: number) => `${q}+ = ${brl((unitario(p, q) ?? 0) / 100)}`).join('; ')).join('\n');
+  x.servicos = await sql`select nome, valor, unidade, descricao from ia_servicos where agente_id = ${x.agente_id} and ativo order by id`;
   let regras = '';
   if (precos) regras = `PEDIDO MÍNIMO: ${x.minimo} peças por modelo. Abaixo disso, explique com gentileza que o mínimo é ${x.minimo} e convide a completar. Não ofereça exceção.
 PEDIDOS ACIMA DE ${x.max_ia} PEÇAS: não dê preço; diga que pedido desse porte recebe atendimento especial e passe para um humano.
@@ -206,6 +217,12 @@ Nunca escreva valores em dinheiro à mão, nem "R$", nem "reais". Escreva marcad
 {{preco|NOME|QUANTIDADE}} = preço por peça; {{total|NOME|QUANTIDADE}} = total do pedido; {{entrada|NOME|QUANTIDADE}} = metade do total.
 Exemplo: "Para 50 peças, a Algodão + DTF sai a {{preco|Algodão + DTF|50}} cada."
 Só cite preço de quantidade entre ${x.minimo} e ${x.max_ia}. "+ DTF" sem complemento é estampa em um lado só; "frente e costas" são os dois lados.`;
+  if (x.servicos.length) regras += `
+
+SERVIÇOS COM PREÇO FIXO (só para você consultar)
+${x.servicos.map((s: any) => `- ${s.nome}: ${brl(Number(s.valor))} ${s.unidade}. ${s.descricao}`).join('\n')}
+Para citar valor de serviço, use o marcador {{servico|NOME EXATO|QUANTIDADE}}; o sistema troca pelo valor certo (valor x quantidade). Nunca escreva o valor à mão.
+Exemplo: "O Essencial para 3 modelos fica {{servico|Private label Essencial|3}}."`;
   if (x.dados === 'campanhas_igreen') {
     const c = await sql`select nome, titulo, subtitulo, evento_data::text, evento_inicio::text, evento_local, regiao from public.campanhas where ativa order by ordem`;
     regras = 'CAMPANHAS NO AR (única fonte de data, horário e local; o que faltar aqui, diga que ainda será confirmado)\n' + c.map((k: any) =>
