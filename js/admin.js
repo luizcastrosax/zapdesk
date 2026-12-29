@@ -263,11 +263,12 @@ Z.views.admin = (() => {
     const novo = () => { conv = null; ultimo = ''; desde = 0; fone = '82' + '9' + String(Math.floor(Math.random() * 9e7) + 1e7); };
     novo();
     body.innerHTML = `<div class="tabs" style="max-width:560px;margin-bottom:10px">${lista.map(a => `<button data-ag="${a.id}" class="${a.id === canal.id ? 'on' : ''}">${esc(a.nome)}<br><small class="muted">${esc(EMPRESA[a.nome] || '')}</small></button>`).join('')}</div>
-      <div class="card" style="max-width:560px;display:flex;flex-direction:column;height:min(620px,58vh)">
+      <details class="card" id="libzd" style="max-width:560px;padding:14px;margin-bottom:12px"></details><div class="card" style="max-width:560px;display:flex;flex-direction:column;height:min(620px,58vh)">
       <div class="row pad" style="padding:10px 14px;border-bottom:1px solid var(--line)"><b>${esc(canal.nome)} · treino</b><span class="spacer"></span><button class="btn sm" id="novo">Novo cliente</button></div>
       <div class="msgs" id="tmsgs" style="padding:14px"></div>
       <form class="row" id="tf" style="padding:10px;border-top:1px solid var(--line)"><input class="input" id="tx" style="flex:1" placeholder="Escreva como se fosse o cliente" autocomplete="off" aria-label="Mensagem do cliente"><button type="button" class="btn" id="mic" aria-label="Gravar áudio">🎤</button><button class="btn primary" id="env">Enviar</button></form></div>
-      <p class="small muted" style="max-width:560px">Nada aqui chega a cliente real. As conversas ficam também no Atendimento, com a nota do que ${esc(canal.nome)} passou para a equipe.</p>`;
+      <p class="small muted" style="max-width:560px">Mensagens do simulador não chegam a clientes. As conversas ficam também no Atendimento, com a nota do que ${esc(canal.nome)} passou para a equipe.</p>`;
+    biblioteca(Z.$('#libzd',body),canal);
     Z.$$('[data-ag]', body).forEach(b => b.onclick = () => { escolhido = +b.dataset.ag; ia(body); });
     const box = Z.$('#tmsgs', body);
     const vazio = () => { box.innerHTML = `<div class="msg system">${canal.nome === 'Mayara' ? 'Pergunte preço, prazo, tecido, endereço.' : 'Pergunte sobre desconto na conta de luz, Telecom ou o Summit.'} Escreva ou grave um áudio no 🎤.</div>`; };
@@ -321,6 +322,45 @@ Z.views.admin = (() => {
     });
   }
 
+function biblioteca(root,canal){
+ const $=s=>root.querySelector(s),call=async(op,params={})=>{const r=await fetch(Z.API.replace('/zapdesk-api/api','/zapdesk-ia/biblioteca'),{method:'POST',headers:{Authorization:'Bearer '+Z.token,'Content-Type':'application/json'},body:JSON.stringify({canal:canal.id,op,...params})});const j=await r.json();if(!r.ok)throw Error(j.erro||'Falha de acesso');return j};
+ let docs=[],current=null,busy=false;
+ root.innerHTML=`<summary style="cursor:pointer;font-weight:650">Biblioteca de conhecimento · ${esc(canal.nome)}</summary><section style="display:grid;gap:10px;padding-top:12px"><style>#libzd .librow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}#libzd pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit}#libzd section>*{min-width:0}#libzd .input{max-width:100%}</style>
+ <div class="small muted">Somente materiais aprovados e dentro da validade entram nas respostas. Salve uma nova versão usando o mesmo título.</div>
+ <div class="librow"><button class="btn sm" data-op="novo">Novo material</button><button class="btn sm" data-op="sugestoes">Respostas da equipe</button><button class="btn sm" data-op="lacunas">Lacunas</button></div>
+ <div id="lista"></div><div id="ideias"></div>
+ <label>Título ou referência<input class="input" id="titulo" maxlength="120" placeholder="Ex. Planos de dezembro"></label>
+ <input id="arquivo" type="file" accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.jpg,.jpeg,.webp,.png,.mp3,.mp4,.ogg,.wav,.m4a">
+ <div class="small muted">TXT, CSV, MD, DOCX e XLSX têm leitura local. PDF, imagem, áudio ou vídeo de até 15 MB usam Gemini após confirmação. Remova dados pessoais. Salva-se o texto revisado. Para links, cole a fonte junto com o conteúdo.</div>
+ <button class="btn" data-op="extrair">Ler arquivo selecionado</button>
+ <textarea class="input" id="texto" rows="8" maxlength="80000" placeholder="Cole o conteúdo ou revise a extração antes de salvar." aria-label="Conteúdo revisado"></textarea>
+ <div class="librow"><label>Válido até <input id="validade" type="date"></label><label>Prioridade <select id="prioridade"><option value="1">Baixa</option><option value="2" selected>Normal</option><option value="3">Alta</option></select></label></div>
+ <div id="aviso" class="small" role="status"></div>
+ <div class="librow"><button class="btn primary" data-op="salvar">Salvar rascunho</button><button class="btn" data-op="aprovar" hidden>Aprovar versão</button><button class="btn" data-op="arquivar" hidden>Arquivar</button></div>
+ <div class="librow"><input class="input" style="flex:1" id="qkb" placeholder="Teste uma pergunta" aria-label="Pergunta de teste"><button class="btn sm" data-op="testar" hidden>Testar versão</button><button class="btn sm" data-op="buscar">Buscar nas aprovadas</button></div><pre id="hits"></pre></section>`;
+ const msg=s=>$('#aviso').textContent=s;
+ const listar=async()=>{docs=(await call('listar')).docs;$('#lista').innerHTML=docs.length?`<div style="max-height:210px;overflow:auto">${docs.map(d=>`<button class="btn sm" style="display:block;width:100%;text-align:left;white-space:normal;height:auto;margin:4px 0" data-op="abrir" data-id="${Number(d.id)}">${esc(d.titulo)} · v${d.versao} · ${esc(d.estado)} ${d.validade?' · até '+esc(d.validade):''}</button>`).join('')}</div>`:'Nenhum material salvo.'};
+ function edit(d={}){current=d.id?d:null;$('#titulo').value=d.titulo||'';$('#texto').value=d.texto||'';$('#validade').value=d.vence||'';$('#prioridade').value=d.prioridade||2;$('#arquivo').value='';$('#hits').textContent='';$('[data-op=aprovar]').hidden=d.estado!=='rascunho';$('[data-op=arquivar]').hidden=!current||d.estado==='arquivado';$('[data-op=testar]').hidden=!current;msg(current?'Versão '+d.versao+' · '+d.estado:'Novo rascunho')}
+ async function office(f){const a=new DataView(await f.arrayBuffer()),dec=new TextDecoder(),u=i=>a.getUint16(i,true),n=i=>a.getUint32(i,true);let end=a.byteLength-22;while(end>0&&n(end)!==0x06054b50)end--;if(!end)throw Error('Documento inválido');let pos=n(end+16),map={},total=0;for(let i=0;i<u(end+10);i++){let name=dec.decode(new Uint8Array(a.buffer,pos+46,u(pos+28))),offset=n(pos+42),size=n(pos+20),method=u(pos+10);pos+=46+u(pos+28)+u(pos+30)+u(pos+32);if(!/^(word\/document|xl\/sharedStrings|xl\/worksheets\/sheet\d+)\.xml$/.test(name))continue;let start=offset+30+u(offset+26)+u(offset+28),st=new Blob([a.buffer.slice(start,start+size)]).stream();if(method===8)st=st.pipeThrough(new DecompressionStream('deflate-raw'));const reader=st.getReader(),chunks=[];while(true){const {done,value}=await reader.read();if(done)break;if((total+=value.length)>16000000){await reader.cancel();throw Error('Divida o documento em partes menores.')}chunks.push(value)}map[name]=new DOMParser().parseFromString(await new Blob(chunks).text(),'application/xml')}
+ const nodes=(el,k)=>el?[...el.getElementsByTagNameNS('*',k)]:[];
+ if(map['word/document.xml'])return nodes(map['word/document.xml'],'p').map(p=>nodes(p,'t').map(x=>x.textContent).join('')).join('\n');
+ const strings=nodes(map['xl/sharedStrings.xml'],'si').map(x=>x.textContent);return Object.keys(map).filter(k=>k.includes('worksheets')).map(k=>k+'\n'+nodes(map[k],'row').map(r=>nodes(r,'c').map(c=>{const v=nodes(c,'v')[0]?.textContent||'';return c.getAttribute('r')+'='+(c.getAttribute('t')==='s'?strings[+v]:c.getAttribute('t')==='inlineStr'?c.textContent:v)}).join(' | ')).join('\n')).join('\n')}
+ const fields=()=>({titulo:$('#titulo').value.trim(),texto:$('#texto').value.trim(),validade:$('#validade').value,prioridade:+$('#prioridade').value});
+ const dirty=()=>{const f=fields();return current?f.texto!==current.texto||f.titulo!==current.titulo||f.validade!==(current.vence||'')||f.prioridade!==current.prioridade:!!(f.texto||f.titulo)};
+ async function act(btn){const op=btn.dataset.op,id=current?.id,q=$('#qkb').value.trim();if(['abrir','novo','usar','extrair'].includes(op)&&dirty()&&!confirm('Descartar as alterações não salvas?'))return;
+ if(op==='novo')return edit();
+ if(op==='abrir')return edit(await call(op,{id:+btn.dataset.id}));
+ if(op==='extrair'){const f=$('#arquivo').files[0];if(!f||f.size>15000000)throw Error('Selecione um arquivo de até 15 MB.');let texto;if(/\.(txt|md|csv)$/i.test(f.name))texto=await f.text();else if(/\.(docx|xlsx)$/i.test(f.name))texto=await office(f);else {if(!confirm('Enviar este arquivo ao Gemini para extração? Pode consumir cota ou gerar custo conforme o plano.'))return;const data=await new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(',')[1]);r.onerror=no;r.readAsDataURL(f)});texto=(await call(op,{mime:f.type,data})).texto}
+ if(!texto?.trim()||texto.length>80000)throw Error('Sem texto legível ou acima de 80 mil caracteres. Divida o arquivo.');edit({titulo:f.name.slice(0,120),texto});msg('Confira o conteúdo completo, especialmente números, datas e tabelas.');return}
+ if(op==='salvar'){const f=fields();if(!f.titulo||!f.texto)throw Error('Informe título e conteúdo.');const d=await call(op,f);await listar();edit(await call('abrir',d));msg('Rascunho salvo. Revise e teste antes de aprovar.');return}
+ if(['aprovar','arquivar','testar'].includes(op)&&dirty())throw Error('Salve as mudanças como nova versão primeiro.');
+ if(op==='aprovar'||op==='arquivar'){if(op==='aprovar'){const old=docs.find(d=>d.titulo===current.titulo&&d.estado==='aprovado');if(old){const prev=await call('abrir',{id:old.id});const nums=s=>s.match(/\d+(?:[.,:/]\d+)*%?/g)||[];const diff=nums(prev.texto).filter(x=>!nums(current.texto).includes(x));if(!confirm(`A versão ${old.versao} será arquivada. Valores anteriores ausentes na nova versão: ${diff.slice(0,15).join(', ')||'nenhum identificado'}. Conferiu as mudanças?`))return}}
+ if(!confirm(`${op==='aprovar'?'Publicar para atendimento real':'Arquivar'} “${current.titulo}” v${current.versao} de ${canal.nome}?`))return;await call(op,{id});await listar();edit(await call('abrir',{id}));return}
+ if(op==='testar'||op==='buscar'){if(!q)throw Error('Digite uma pergunta.');const {hits}=await call(op,{id,q});$('#hits').textContent=hits.map(h=>h.fonte+'\n'+h.text).join('\n\n')||'Nenhum trecho correspondente.';return}
+ if(op==='usar')return edit({texto:btn.previousElementSibling.textContent});
+ if(op==='sugestoes'||op==='lacunas'){const {rows}=await call(op);$('#ideias').innerHTML=rows.map(x=>x.trecho?`<div><pre>${esc(x.trecho)}</pre><button class="btn sm" data-op="usar">Editar como rascunho</button><button class="btn sm" data-op="ocultar">Descartar da tela</button></div>`:`<p>${esc(x.motivo||'Revisão humana')} · ${x.n}</p>`).join('')||'Sem registros disponíveis.';return}
+ if(op==='ocultar')btn.parentElement.remove()}
+ root.ontoggle=()=>{if(root.open)listar().catch(e=>msg(e.message))};root.onclick=async e=>{const b=e.target.closest('[data-op]');if(!b||busy)return;e.preventDefault();busy=true;b.disabled=true;try{await act(b)}catch(err){msg(err.message)}finally{busy=false;b.disabled=false}}}
   function simpleList(body, { rows, cols, hint, add, edit, del }) {
     body.innerHTML = `<div class="row" style="margin-bottom:12px"><span class="muted small">${hint}</span><span class="spacer"></span><button class="btn primary" id="add">Adicionar</button></div>
       <div class="card"><table class="t"><tbody>${rows.map((r, i) => `<tr><td>${cols(r)}</td><td style="width:1%;white-space:nowrap">
@@ -331,6 +371,6 @@ Z.views.admin = (() => {
     Z.$$('[data-del]', body).forEach(b => b.onclick = Z.guard(() => del(rows[+b.dataset.del])));
   }
 
-  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Atendentes de IA</h1></div><p class="small muted">Em treino: os assistentes ainda não respondem clientes reais.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
+  Z.views.mayara = { mount(r) { r.innerHTML = '<div class="page"><div class="pagehead"><h1>Atendentes de IA</h1></div><p class="small muted">O simulador é separado do atendimento real. A biblioteca publicada orienta ambos.</p><div id="mbody"></div></div>'; ia(Z.$('#mbody', r)); }, unmount() {} };
   return { mount, unmount() {} };
 })();
