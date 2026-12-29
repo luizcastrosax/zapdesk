@@ -208,7 +208,7 @@ async function responder(msgId: number) {
   }
   if (x.estado !== 'ia' || x.assignee_id) return 'com humano';
   const hist = (await sql`select id, direction, type, body, author_id from messages where conversation_id = ${conv} and direction in ('in','out') order by id desc limit 40`).reverse();
-  if (x.semFala) { await esperar(); await gravar(conv, 'out', `${hist.some((m: any) => m.direction === 'out') ? '' : `Oii! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.empresa}. `}Não consegui ouvir seu áudio direito. Pode mandar de novo ou escrever pra mim?`, null, x.nome); return 'áudio sem fala'; }
+  if (x.semFala) { await esperar(); await gravar(conv, 'out', `${hist.some((m: any) => m.direction === 'out') ? '' : `Oii! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.marca || x.empresa}. `}Não consegui ouvir seu áudio direito. Pode mandar de novo ou escrever pra mim?`, null, x.nome); return 'áudio sem fala'; }
   if (x.type !== 'text' && x.type !== 'audio') { await esperar(); await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?', null, x.nome); await passar(conv, 'cliente enviou arquivo (foto ou documento)', '', x.nome); return 'arquivo'; }
 
   const precos = x.dados === 'precos_horizontal';
@@ -256,7 +256,9 @@ Quando o formato for audio, escreva como se fala: frases curtas e naturais, sem 
 PASSE PARA UM HUMANO (passar_humano = true) quando a pessoa: ${x.passar_quando}
 Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo.
 
-${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.empresa}."), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
+${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : (x.abertura
+    ? `ESTA É A SUA PRIMEIRA RESPOSTA: abra exatamente neste modelo, com a saudação certa para a hora: "${x.abertura}" Depois siga com a mensagem, já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`
+    : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.marca || x.empresa}."), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`)}
 Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (horário de Maceió).`;
 
   const falaCliente = hist.filter((m: any) => m.direction === 'in').map((m: any) => m.body ?? '').join(' ');
