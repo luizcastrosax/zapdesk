@@ -53,8 +53,19 @@ function preencher(texto: string, pecas: Peca[], ag: any, falaCliente = '') {
     (precos[`${s.nome} · ${q} ${q > 1 ? ({ 'coleção': 'coleções' } as Record<string, string>)[un] ?? un + 's' : un}`] ??= {}).total = v;
     return v;
   });
-  if (/\{\{|\}\}/.test(out2)) erros.push('marcador mal escrito');
-  return { out: out2, erros, precos };
+  // Abatimento: {{abatido|NOME|QUANTIDADE|PRODUCAO}} só vale se o serviço tiver abatimento e a produção total passar do mínimo.
+  const out3 = out2.replace(/\{\{\s*abatido\s*\|\s*([^|}]+?)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\}\}/g, (_, nome, qs, ps) => {
+    const s = (ag.servicos ?? []).find((x: any) => x.nome.toLowerCase() === nome.toLowerCase()), q = Number(qs), prod = Number(ps);
+    if (!s) { erros.push(`serviço inexistente na tabela: ${nome}`); return ''; }
+    if (!s.abatimento_pct || !s.abate_acima) { erros.push(`este serviço não tem abatimento: ${nome}`); return ''; }
+    if (prod <= Number(s.abate_acima)) { erros.push(`abatimento só para produção acima de ${s.abate_acima} peças; o cliente falou em ${prod}`); return ''; }
+    if (q < 1 || q > 50) { erros.push(`quantidade fora do limite para serviço: ${q}`); return ''; }
+    const v = brl(Math.round(Number(s.valor) * q * (100 - Number(s.abatimento_pct))) / 100);
+    (precos[`${s.nome} com abatimento · produção de ${prod} peças`] ??= {}).total = v;
+    return v;
+  });
+  if (/\{\{|\}\}/.test(out3)) erros.push('marcador mal escrito');
+  return { out: out3, erros, precos };
 }
 const NOME_PRECO: Record<string, string> = { preco: 'por peça', total: 'total', entrada: 'entrada' };
 const anotar = (l: Record<string, Record<string, string>>[]) => l.flatMap(p => Object.entries(p)).map(([k, v]) =>
@@ -204,7 +215,7 @@ async function responder(msgId: number) {
   const pecas = (precos ? await sql`select nome, tabela from public.hz_pecas where jsonb_typeof(tabela::jsonb) = 'array' order by nome` : []) as unknown as Peca[];
   const marcos = [x.minimo, 30, 50, 100, 300].filter((v: number, i: number, a: number[]) => v <= x.max_ia && a.indexOf(v) === i);
   const tabela = pecas.map(p => `- ${p.nome}: ` + marcos.map((q: number) => `${q}+ = ${brl((unitario(p, q) ?? 0) / 100)}`).join('; ')).join('\n');
-  x.servicos = await sql`select nome, valor, unidade, descricao from ia_servicos where agente_id = ${x.agente_id} and ativo order by id`;
+  x.servicos = await sql`select nome, valor, unidade, descricao, abatimento_pct, abate_acima from ia_servicos where agente_id = ${x.agente_id} and ativo order by id`;
   let regras = '';
   if (precos) regras = `PEDIDO MÍNIMO: ${x.minimo} peças por modelo. Abaixo disso, explique com gentileza que o mínimo é ${x.minimo} e convide a completar. Não ofereça exceção.
 PEDIDOS ACIMA DE ${x.max_ia} PEÇAS: não dê preço; diga que pedido desse porte recebe atendimento especial e passe para um humano.
@@ -220,9 +231,11 @@ Só cite preço de quantidade entre ${x.minimo} e ${x.max_ia}. "+ DTF" sem compl
   if (x.servicos.length) regras += `
 
 SERVIÇOS COM PREÇO FIXO (só para você consultar)
-${x.servicos.map((s: any) => `- ${s.nome}: ${brl(Number(s.valor))} ${s.unidade}. ${s.descricao}`).join('\n')}
+${x.servicos.map((s: any) => `- ${s.nome}: ${brl(Number(s.valor))} ${s.unidade}. ${s.descricao}${s.abatimento_pct ? ` Tem abatimento de ${Number(s.abatimento_pct)}% se o cliente fechar produção acima de ${s.abate_acima} peças no total.` : ''}`).join('\n')}
 Para citar valor de serviço, use o marcador {{servico|NOME EXATO|QUANTIDADE}}; o sistema troca pelo valor certo (valor x quantidade). Nunca escreva o valor à mão.
-Exemplo: "O Essencial para 3 modelos fica {{servico|Private label Essencial|3}}."`;
+Exemplo: "O Essencial para 3 modelos fica {{servico|Private label Essencial|3}}."
+Valor com abatimento: {{abatido|NOME EXATO|QUANTIDADE|PRODUÇÃO TOTAL EM PEÇAS}}. Só use quando o próprio cliente disser a quantidade total que vai produzir e ela passar do mínimo do abatimento; o sistema confere.
+Exemplo: "Fechando a produção de 300 peças, o Essencial dos 3 modelos cai para {{abatido|Private label Essencial|3|300}}."`;
   if (x.dados === 'campanhas_igreen') {
     const c = await sql`select nome, titulo, subtitulo, evento_data::text, evento_inicio::text, evento_local, regiao from public.campanhas where ativa order by ordem`;
     regras = 'CAMPANHAS NO AR (única fonte de data, horário e local; o que faltar aqui, diga que ainda será confirmado)\n' + c.map((k: any) =>
