@@ -13,6 +13,8 @@ const ESPERAS = [0, 12_000, 25_000];
 // Se o cliente mandar outra mensagem nesse intervalo, esta resposta é descartada e a nova chamada responde tudo junto.
 const RESPOSTA_MIN = 30_000, RESPOSTA_MAX = 40_000;
 const dormir = (ms: number) => new Promise(ok => setTimeout(ok, Math.max(0, ms)));
+// Artigo do nome da atendente: Mayara -> 'a', Luiz Castro -> 'o' (primeiro nome terminado em 'a' é tratado como feminino).
+const artigo = (nome: string) => /a$/i.test(String(nome).trim().split(/\s+/)[0]) ? 'a' : 'o';
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
 const brl = (n: number) => 'R$ ' + n.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
@@ -168,7 +170,7 @@ async function responder(msgId: number) {
   const esperar = () => dormir(alvo - (Date.now() - inicio));
   const [x] = await sql`select m.type, m.body, m.media_url, m.media_mime, c.id conv, c.assignee_id, c.channel_id, ct.name cliente, ch.access_token, a.*, a.id agente_id, coalesce(i.estado, 'ia') estado
     from messages m join conversations c on c.id = m.conversation_id join contacts ct on ct.id = c.contact_id join channels ch on ch.id = c.channel_id
-    join ia_agentes a on a.canal_id = c.channel_id and a.ativo left join ia_conversas i on i.conversation_id = c.id where m.id = ${msgId}`;
+    join ia_agentes a on (a.canal_id = c.channel_id or a.canal_real_id = c.channel_id) and a.ativo left join ia_conversas i on i.conversation_id = c.id where m.id = ${msgId}`;
   if (!x) return 'sem agente';
   const conv = x.conv;
   if (x.apenas_treino && x.access_token) return 'canal real bloqueado no modo treino';
@@ -184,8 +186,7 @@ async function responder(msgId: number) {
   }
   if (x.estado !== 'ia' || x.assignee_id) return 'com humano';
   const hist = (await sql`select id, direction, type, body, author_id from messages where conversation_id = ${conv} and direction in ('in','out') order by id desc limit 40`).reverse();
-  if (hist.some((m: any) => m.direction === 'out' && m.author_id)) return 'com humano';
-  if (x.semFala) { await esperar(); await gravar(conv, 'out', `${hist.some((m: any) => m.direction === 'out') ? '' : `Oii! Aqui é a ${x.nome}, da ${x.empresa}. `}Não consegui ouvir seu áudio direito. Pode mandar de novo ou escrever pra mim?`, null, x.nome); return 'áudio sem fala'; }
+  if (x.semFala) { await esperar(); await gravar(conv, 'out', `${hist.some((m: any) => m.direction === 'out') ? '' : `Oii! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.empresa}. `}Não consegui ouvir seu áudio direito. Pode mandar de novo ou escrever pra mim?`, null, x.nome); return 'áudio sem fala'; }
   if (x.type !== 'text' && x.type !== 'audio') { await esperar(); await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?', null, x.nome); await passar(conv, 'cliente enviou arquivo (foto ou documento)', '', x.nome); return 'arquivo'; }
 
   const precos = x.dados === 'precos_horizontal';
@@ -224,7 +225,7 @@ Quando o formato for audio, escreva como se fala: frases curtas e naturais, sem 
 PASSE PARA UM HUMANO (passar_humano = true) quando a pessoa: ${x.passar_quando}
 Ao passar, avise o cliente em uma frase (fale "nossa equipe", nunca "um humano"), sem prometer horário, e preencha motivo e resumo.
 
-${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é a ${x.nome}, da ${x.empresa}."), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
+${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta conversa: não cumprimente nem se apresente de novo.' : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.empresa}."), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`}
 Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (horário de Maceió).`;
 
   const falaCliente = hist.filter((m: any) => m.direction === 'in').map((m: any) => m.body ?? '').join(' ');
@@ -261,7 +262,7 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       // Sem emoji nas respostas das atendentes (pedido do Luiz): remove qualquer emoji que escape das instruções.
       const EMO = '[\\p{Extended_Pictographic}\\u{1F1E6}-\\u{1F1FF}\\u{FE0F}\\u{200D}\\u{20E3}]';
       final = final.replace(new RegExp(`(?<=[\\p{L}\\d])\\s*${EMO}+\\s*(?=\\p{Lu})`, 'gu'), '. ').replace(new RegExp(EMO, 'gu'), '').replace(/[ \t]+([.,!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
-      const voz = o.formato === 'audio' ? await falar(cofre.valor, final, x.voz) : null;
+      const voz = o.formato === 'audio' ? await falar(cofre.valor, final.replace(/\[\[video:[a-z]+\]\]/gi, '').trim(), x.voz) : null;   // o marcador de vídeo não é lido em voz alta
       if (voz?.erro) erro = 'voz: ' + voz.erro.slice(0, 250);   // sem cota de voz: a resposta sai por escrito
       // Espera o tempo humano antes de enviar; se o cliente escreveu de novo ou a equipe assumiu, descarta.
       await esperar();

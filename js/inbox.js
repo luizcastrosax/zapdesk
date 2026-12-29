@@ -181,8 +181,29 @@ Z.views.inbox = (() => {
       Z.$('#ibx', S.root).classList.add('chatopen');
       renderChat(); renderSide(); renderList();
       carregarAnteriores(id);
+      carregarIA(id);
       if (conv.unread) { await Z.api(`/conversations/${id}/read`, { method: 'POST' }); const i = S.list.find(x => x.id === id); if (i) i.unread = 0; renderList(); }
     } catch (e) { Z.toast(e.message, 'err'); }
+  }
+
+  // Atendente de IA da conversa: mostra quem está atendendo e permite devolver para a IA depois que um humano assumiu.
+  function carregarIA(id) {
+    S.ia = null; pintarIA();
+    Z.conta('/ia-estado', { conversationId: id }).then(r => { if (S.cur?.id === id) { S.ia = { ...r, conv: id }; pintarIA(); } }).catch(() => {});
+  }
+  function pintarIA() {
+    const el = S.root && Z.$('#iaslot', S.root);
+    if (!el) return;
+    if (!S.ia || S.ia.conv !== S.cur?.id || !S.ia.agente) { el.innerHTML = ''; return; }
+    if (S.ia.estado === 'ia') { el.innerHTML = `<span class="small muted" title="A IA responde este cliente. Se você responder, ela para.">🤖 ${esc(S.ia.agente)} atendendo</span>`; return; }
+    el.innerHTML = `<button class="btn sm" id="iadev" title="A IA volta a responder este cliente">🤖 Devolver para ${esc(S.ia.agente)}</button>`;
+    el.querySelector('#iadev').onclick = Z.guard(async () => {
+      if (!await Z.confirm(`Devolver esta conversa para ${S.ia.agente} (IA)? Ela volta a responder o cliente sozinha.`, 'Devolver')) return;
+      const conv = S.cur.id;
+      await Z.conta('/ia-devolver', { conversationId: conv });
+      if (S.ia?.conv === conv) { S.ia.estado = 'ia'; pintarIA(); }
+      Z.toast('Conversa devolvida para a IA.');
+    });
   }
 
   function bodyHtml(m) {
@@ -255,6 +276,7 @@ Z.views.inbox = (() => {
         ${c.status === 'open' ? '<button class="btn sm" data-act="pending" title="Aguardando retorno do cliente">Pendente</button>' : ''}
         ${c.status !== 'resolved' ? '<button class="btn sm" data-act="resolved">Encerrar</button>' : '<button class="btn sm" data-act="open">Reabrir</button>'}
         <button class="btn sm" data-act="fabrica" title="Mandar pedido para a Fábrica Horizontal">🏭 Fábrica</button>
+        <span id="iaslot"></span>
         <button class="btn sm ghost" id="showside" aria-label="Detalhes do contato">Detalhes</button>
       </div>
       <div class="msgs" id="msgs"></div>
@@ -271,6 +293,7 @@ Z.views.inbox = (() => {
         </div>
       </div>`;
     renderMsgs();
+    pintarIA();
 
     Z.$('#back', chat).onclick = () => { Z.$('#ibx', S.root).classList.remove('chatopen'); S.cur = null; history.replaceState(null, '', '#/inbox'); renderList(); };
     Z.$('#showside', chat).onclick = () => Z.$('#ibx', S.root).classList.toggle('showside');
@@ -493,6 +516,7 @@ Z.views.inbox = (() => {
   }
 
   function onMessage({ conversation, message }) {
+    if (S.cur && conversation.id === S.cur.id && message.direction === 'out' && message.author_id && S.ia?.agente && S.ia.estado !== 'humano') { S.ia.estado = 'humano'; pintarIA(); }
     if (S.cur && conversation.id === S.cur.id) {
       const ja = S.msgs.findIndex(m => m.id === message.id);   // áudio transcrito volta como atualização da mesma mensagem
       if (ja < 0) S.msgs.push(message); else S.msgs[ja] = { ...S.msgs[ja], ...message };

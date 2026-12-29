@@ -64,6 +64,28 @@ async function rota(req: Request, caminho: string) {
     return await sql`select id, pediu_senha_em from users where pediu_senha_em is not null and active = 1`;
   }
 
+  if (caminho === '/ia-estado') {   // atendente de IA desta conversa e se ela está atendendo ou pausada
+    await usuario(req);
+    const [r] = await sql`select a.nome agente, coalesce(i.estado, 'ia') estado, c.assignee_id from conversations c
+      join ia_agentes a on (a.canal_id = c.channel_id or a.canal_real_id = c.channel_id) and a.ativo
+      left join ia_conversas i on i.conversation_id = c.id where c.id = ${Number(b.conversationId) || 0}`;
+    if (!r) return { agente: null };
+    return { agente: r.agente, estado: r.estado === 'ia' && !r.assignee_id ? 'ia' : 'humano' };
+  }
+
+  if (caminho === '/ia-devolver') {   // humano devolve a conversa para a IA
+    const u = await usuario(req);
+    const id = Number(b.conversationId) || 0;
+    const [r] = await sql`select a.nome agente from conversations c join ia_agentes a on (a.canal_id = c.channel_id or a.canal_real_id = c.channel_id) and a.ativo where c.id = ${id}`;
+    if (!r) throw new Erro(400, 'esta conversa não tem atendente de IA');
+    await sql`insert into ia_conversas (conversation_id, estado, motivo) values (${id}, 'ia', ${'devolvido por ' + u.name})
+      on conflict (conversation_id) do update set estado = 'ia', motivo = excluded.motivo, atualizado_em = now()`;
+    await sql`update conversations set assignee_id = null, status = 'open' where id = ${id}`;
+    await sql`insert into messages (conversation_id, direction, type, body, status) values (${id}, 'note', 'text', ${'🤖 ' + u.name + ' devolveu a conversa para ' + r.agente + ' (IA).'}, 'sent')`;
+    await sql`insert into audit_log (user_id, action, entity, entity_id, detail) values (${u.id}, 'ia.devolver', 'conversation', ${id}, ${r.agente})`.catch(() => {});
+    return { ok: true };
+  }
+
   if (caminho === '/esqueci') {   // registra o pedido; o administrador vê em Usuários e gera a senha provisória
     const email = String(b.email || '').trim().toLowerCase();
     if (email) await sql`update users set pediu_senha_em = now() where email = ${email} and active = 1`;
