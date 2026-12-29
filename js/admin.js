@@ -277,7 +277,7 @@ Z.views.admin = (() => {
       const t = Date.now() - desde, espera = fim?.direction === 'in' && !humano && t > 12000 && t < 120000;
       const chave = msgs.length + '|' + espera + '|' + msgs.map(m => (m.body || '').length).join(); if (chave === ultimo) return; ultimo = chave;
       box.innerHTML = msgs.map(m => m.direction === 'system' ? `<div class="msg system">${esc(m.body)}</div>`
-        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : canal.nome}</div>${m.type === 'audio' && m.media_url ? `<audio src="${esc(m.media_url)}" controls preload="none" style="max-width:100%"></audio>` : ''}<span class="txt">${m.type === 'audio' ? '<small class="muted">Transcrição: </small>' : ''}${esc(m.body || (m.type === 'audio' ? 'transcrevendo…' : ''))}</span></div>`).join('')
+        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : canal.nome}</div>${m.type === 'audio' && m.media_url ? `<audio src="${esc(Z.midia(m.media_url))}" controls preload="none" style="max-width:100%"></audio>` : ''}<span class="txt">${m.type === 'audio' ? '<small class="muted">Transcrição: </small>' : ''}${esc(m.body || (m.type === 'audio' ? 'transcrevendo…' : ''))}</span></div>`).join('')
         + (espera ? `<div class="msg system">${esc(canal.nome)} está respondendo…</div>` : '')
         + (humano ? '<div class="msg system">A partir daqui a equipe assume. Toque em Novo cliente para outro teste.</div>' : '');
       box.scrollTop = box.scrollHeight;

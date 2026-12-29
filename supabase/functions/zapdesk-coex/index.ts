@@ -356,6 +356,14 @@ async function zdPonteOk(req){
  const [s]=await db`select value from zapdesk.settings where key='cosend_ponte'`;
  return !!s?.value&&(req.headers.get('x-ponte')||'')===s.value;
 }
+async function zdAssinar(url){   // armazenamento fechado: o WhatsApp recebe um link que vale 24h
+ const pub=env('SUPABASE_URL')+'/storage/v1/object/public/zapdesk-media/';
+ if(!String(url).startsWith(pub))return url;
+ const key=env('SUPABASE_SERVICE_ROLE_KEY');
+ const r=await fetch(env('SUPABASE_URL')+'/storage/v1/object/sign/zapdesk-media/'+url.slice(pub.length),{method:'POST',headers:{apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({expiresIn:86400})});
+ const j=await r.json().catch(()=>({}));
+ return j.signedURL?env('SUPABASE_URL')+'/storage/v1'+j.signedURL:url;
+}
 async function zdEnviar(req){
  if(req.method!=='POST'||!(await zdPonteOk(req)))return new Response(null,{status:401});
  const {id}=await req.json().catch(()=>({}));
@@ -367,7 +375,7 @@ async function zdEnviar(req){
  const texto=String(x.body||'').replace(/\[\[video:[a-z]+\]\]/gi,'').replace(/\n{3,}/g,'\n\n').trim();
  const partes=[];
  if(x.media_url&&['audio','image','video','document'].includes(x.type)){
- const o={link:x.media_url};
+ const o={link:await zdAssinar(x.media_url)};
  if(x.type!=='audio'&&texto)o.caption=texto.slice(0,1000);
  partes.push({type:x.type,[x.type]:o});
  }else if(texto)partes.push({type:'text',text:{body:texto.slice(0,4000)}});

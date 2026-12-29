@@ -207,7 +207,7 @@ Z.views.inbox = (() => {
   }
 
   function bodyHtml(m) {
-    const url = m.media_url ? (m.media_url.startsWith('/api/') ? `${Z.API.slice(0, -4)}${m.media_url}?token=${encodeURIComponent(Z.token)}` : m.media_url) : null;
+    const url = m.media_url ? Z.midia(m.media_url) : null;
     let media = '';
     if (url) {
       if (m.type === 'image' || m.type === 'sticker') media = `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="Imagem enviada" loading="lazy"></a>`;

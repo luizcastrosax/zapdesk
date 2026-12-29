@@ -2,7 +2,6 @@
 import { Hono, type Context } from 'npm:hono@4.6.14';
 import { cors } from 'npm:hono@4.6.14/cors';
 import * as C from './core.ts';
-import { tick } from './scheduler.ts';
 import r0 from './r0.ts';
 import r1 from './r1.ts';
 import r2 from './r2.ts';
@@ -11,8 +10,7 @@ import r4 from './r4.ts';
 import r5 from './r5.ts';
 import r6 from './r6.ts';
 import r7 from './r7.ts';
-import r8 from './r8.ts';
-const { all, get, fail, hasPerm, audit, emit, emitConversation } = C;
+const { all, get, fail, hasPerm, emit } = C;
 
 const app = new Hono().basePath('/zapdesk-api');
 
@@ -64,7 +62,7 @@ app.get('/api/auth/me', async (c) => {
   const full = await get('select * from users where id = ?', u.id);
   return c.json({ ...(await C.publicUser(full)), realtime: { url: C.SUPABASE_URL, key: C.ANON_KEY, topics: await C.roomsFor(u) } });
 });
-// Status e "batimento": o painel envia a cada minuto; quem some por 3 min fica offline.
+// Status e batimento: o painel envia a cada minuto; quem some por 3 min fica offline.
 app.post('/api/auth/status', async (c) => {
   const u = await auth(c);
   const s = (await body(c)).status;
@@ -76,16 +74,9 @@ app.post('/api/auth/status', async (c) => {
   return c.json({ ok: true });
 });
 
-r0(app, { auth, body, q });
-r1(app, { auth, body, q });
-r2(app, { auth, body, q });
-r3(app, { auth, body, q });
-r4(app, { auth, body, q });
-r5(app, { auth, body, q });
-r6(app, { auth, body, q });
-r7(app, { auth, body, q });
-r8(app, { auth, body, q });
+for (const r of [r0, r1, r2, r3, r4, r5, r6, r7]) r(app as any, { auth, body, q });
 app.get('/api/health', (c) => c.json({ ok: true, time: new Date().toISOString() }));
 app.all('*', (c) => c.json({ error: 'rota não encontrada' }, 404));
 
 Deno.serve(app.fetch);
+

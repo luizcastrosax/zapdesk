@@ -10,6 +10,14 @@ const Z = window.Z = {
 
 // Endereço da API (função do Supabase). O painel pode ficar em qualquer hospedagem estática.
 Z.API = 'https://ekhfnkwmphktbjqxlfub.supabase.co/functions/v1/zapdesk-api/api';
+// Mídia guardada no armazenamento fechado: abre pela função de conta, com o login do atendente.
+Z.midia = (url) => {
+  const pub = 'https://ekhfnkwmphktbjqxlfub.supabase.co/storage/v1/object/public/zapdesk-media/';
+  if (!url) return url;
+  if (url.startsWith('/api/')) return `${Z.API.slice(0, -4)}${url}?token=${encodeURIComponent(Z.token)}`;
+  if (url.startsWith(pub)) return `https://ekhfnkwmphktbjqxlfub.supabase.co/functions/v1/zapdesk-conta/midia/${url.slice(pub.length)}?token=${encodeURIComponent(Z.token)}`;
+  return url;
+};
 
 Z.api = async (path, opts = {}) => {
   const headers = { ...(opts.headers || {}) };

@@ -11,7 +11,7 @@ const MIN = 6;
 class Erro extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 async function usuario(req: Request) {
-  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || new URL(req.url).searchParams.get('token') || '';
   if (!token) throw new Erro(401, 'faça login de novo');
   const [s] = await sql`select value from settings where key = 'jwt_secret'`;
   let sub: number;
@@ -95,12 +95,28 @@ async function rota(req: Request, caminho: string) {
   throw new Erro(404, 'rota inexistente');
 }
 
+// Mídia das conversas (armazenamento fechado): só abre para quem está logado no ZapDesk.
+async function midia(req: Request, caminho: string, cors: Record<string, string>) {
+  try { await usuario(req); } catch { return new Response('faça login de novo', { status: 401, headers: cors }); }
+  const p = decodeURIComponent(caminho);
+  if (!p || p.includes('..')) return new Response(null, { status: 400, headers: cors });
+  const K = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, h: Record<string, string> = { apikey: K, Authorization: 'Bearer ' + K };
+  const range = req.headers.get('range'); if (range) h.Range = range;   // áudio e vídeo pedem por partes
+  const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/storage/v1/object/authenticated/zapdesk-media/${p.split('/').map(encodeURIComponent).join('/')}`, { headers: h });
+  if (!r.ok && r.status !== 206) return new Response(null, { status: 404, headers: cors });
+  const out = new Headers(cors);
+  for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) { const v = r.headers.get(k); if (v) out.set(k, v); }
+  out.set('Cache-Control', 'private, max-age=3600');
+  return new Response(r.body, { status: r.status, headers: out });
+}
+
 Deno.serve(async (req) => {
   const og = req.headers.get('origin') || '';
   const cors = { 'Access-Control-Allow-Origin': ORIGENS.includes(og) ? og : ORIGENS[0], 'Access-Control-Allow-Headers': 'authorization, content-type',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Vary': 'Origin' };
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   const caminho = new URL(req.url).pathname.replace(/^.*\/zapdesk-conta/, '') || '/';
+  if (caminho.startsWith('/midia/')) return await midia(req, caminho.slice(7), cors);
   try { return new Response(JSON.stringify(await rota(req, caminho)), { headers: { ...cors, 'Content-Type': 'application/json' } }); }
   catch (e) {
     const st = e instanceof Erro ? e.status : 500;

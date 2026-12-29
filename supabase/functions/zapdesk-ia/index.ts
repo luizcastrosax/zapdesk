@@ -61,7 +61,8 @@ async function guardar(dados: Uint8Array, mime: string, ext: string) {
   return `${URL_}/storage/v1/object/public/zapdesk-media/${caminho}`;
 }
 async function baixar(url: string, token: string | null) {
-  if (url.startsWith(`${URL_}/storage/v1/object/public/zapdesk-media/`)) return new Uint8Array(await (await fetch(url)).arrayBuffer());
+  const pub = `${URL_}/storage/v1/object/public/zapdesk-media/`;   // armazenamento fechado: lê com a chave de serviço
+  if (url.startsWith(pub)) return new Uint8Array(await (await fetch(`${URL_}/storage/v1/object/authenticated/zapdesk-media/${url.slice(pub.length)}`, { headers: { apikey: SERVICE, Authorization: 'Bearer ' + SERVICE } })).arrayBuffer());
   const id = url.match(/^\/api\/media\/\d+\/(\d+)$/)?.[1];
   if (!id || !token) throw new Error('áudio indisponível');
   const h = { Authorization: 'Bearer ' + token };
