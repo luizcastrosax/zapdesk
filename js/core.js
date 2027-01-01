@@ -25,11 +25,19 @@ Z.api = async (path, opts = {}) => {
   let body = opts.body;
   if (body && !(body instanceof FormData) && typeof body !== 'string') { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
   const res = await fetch(Z.API + path, { method: opts.method || (body ? 'POST' : 'GET'), headers, body });
-  if (res.status === 401 && path !== '/auth/login') { Z.logout(); throw new Error('Sessão expirada. Entre novamente.'); }
+  if (res.status === 401 && path !== '/auth/login') { if (await Z.aindaVale()) throw new Error('O servidor oscilou. Tente de novo.'); Z.logout(); throw new Error('Sessão expirada. Entre novamente.'); }
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : await res.text();
   if (!res.ok) throw new Error(data.error || 'Falha na operação');
   return data;
+};
+
+// Antes de sair por um erro 401, confirma com o servidor: uma oscilação não pode derrubar o login.
+Z.aindaVale = async () => {
+  try {
+    const r = await fetch(Z.API.replace('/zapdesk-api/api', '/zapdesk-fabrica/manter'), { method: 'POST', headers: { Authorization: 'Bearer ' + Z.token } });
+    return r.status !== 401;
+  } catch { return true; }
 };
 
 // Conta do usuário (trocar senha, senha provisória, esqueci a senha): função zapdesk-conta.

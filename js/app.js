@@ -42,7 +42,9 @@
   }
 
   async function start() {
-    try { Z.me = await Z.api('/auth/me'); await Z.loadLookups(); } catch { return loginScreen(); }
+    try { Z.me = await Z.api('/auth/me'); await Z.loadLookups(); }
+    catch { return Z.token ? semConexao() : loginScreen(); }   // falha de internet não derruba o login
+    manterLogado();
     try { if ((await Z.conta('/status')).trocar_senha) await Z.trocarSenha(true); } catch {}
     Z.connect();
     shell();
@@ -52,6 +54,25 @@
     const beat = () => Z.api('/auth/status', { body: { status: Z.presence } }).catch(() => {});
     beat(); setInterval(beat, 60000); // batimento: mantém o atendente disponível para a distribuição
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  }
+
+  // Administrador continua logado: o acesso se renova a cada abertura e de 6 em 6 horas com o app aberto.
+  let renovando = 0;
+  async function manterLogado() {
+    if (!Z.token || Date.now() - renovando < 6 * 36e5) return;
+    renovando = Date.now();
+    try {
+      const usado = Z.token, r = await fetch(Z.API.replace('/zapdesk-api/api', '/zapdesk-fabrica/manter'), { method: 'POST', headers: { Authorization: 'Bearer ' + usado } });
+      if (r.status === 401 && Z.token === usado) return Z.logout();
+      const d = await r.json();
+      if (r.ok && d.token && Z.token === usado) { Z.token = d.token; localStorage.setItem('zd_token', d.token); }
+      if (!r.ok) renovando = 0;
+    } catch { renovando = 0; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Z.me) manterLogado(); });
+  function semConexao() {
+    Z.$('#root').innerHTML = '<div class="login"><div class="card pad" style="padding:28px"><div class="brand">ZapDesk<span>Sem conexão no momento. Você continua logado.</span></div><button class="btn primary" id="reabrir" style="justify-content:center">Tentar de novo</button></div></div>';
+    const t = setTimeout(start, 5000); Z.$('#reabrir').onclick = () => { clearTimeout(t); start(); };
   }
 
   function shell() {

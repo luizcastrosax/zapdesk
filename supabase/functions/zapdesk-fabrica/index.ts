@@ -31,6 +31,17 @@ async function entrarRadar(req: Request) {
   const token = await new SignJWT({ role: u.role }).setProtectedHeader({ alg: 'HS256' }).setSubject(String(u.id)).setIssuedAt().setExpirationTime('12h').sign(await chave());
   return { token };
 }
+// Administrador fica logado: cada abertura do app troca o token por outro de 30 dias. Senha trocada depois do login encerra a renovação.
+async function manter(req: Request) {
+  let p: any;
+  try { ({ payload: p } = await jwtVerify((req.headers.get('authorization') || '').replace(/^Bearer /, ''), await chave(), { algorithms: ['HS256'] })); }
+  catch { throw Object.assign(new Error('sessão inválida'), { status: 401 }); }
+  const [u] = await sql`select id, role, extract(epoch from sessao_desde)::int8 desde from zapdesk.users where id = ${Number(p.sub)} and active = 1`;
+  if (!u) throw Object.assign(new Error('usuário inativo'), { status: 401 });
+  if (u.desde && Number(p.iat) < Number(u.desde)) throw Object.assign(new Error('a senha mudou; entre de novo'), { status: 401 });
+  if (u.role !== 'admin') return {};
+  return { token: await new SignJWT({ role: u.role }).setProtectedHeader({ alg: 'HS256' }).setSubject(String(u.id)).setIssuedAt().setExpirationTime('30d').sign(await chave()) };
+}
 async function usuario(req: Request) {
   const h = req.headers.get('authorization') || '';
   if (!h.startsWith('Bearer ')) throw Object.assign(new Error('não autenticado'), { status: 401 });
@@ -49,6 +60,7 @@ Deno.serve(async (req) => {
   try {
     const url = new URL(req.url);
     if (req.method === 'POST' && url.pathname.endsWith('/entrar-radar')) return resp(req, 200, await entrarRadar(req));
+    if (req.method === 'POST' && url.pathname.endsWith('/manter')) return resp(req, 200, await manter(req));
     const uid = await usuario(req);
     const hm = url.pathname.match(/\/historico\/(\d+)$/);
     if (req.method === 'GET' && hm) {
