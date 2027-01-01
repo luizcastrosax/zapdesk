@@ -7,6 +7,7 @@
     { key: 'contatos', label: 'Contatos', icon: 'contacts', view: 'contacts' },
     { key: 'crm', label: 'Funil de vendas', icon: 'crm', perm: 'crm.usar' },
     { key: 'agenda', label: 'Agenda e follow-ups', icon: 'agenda' },
+    { key: 'lembretes', label: 'Lembretes', icon: 'sino', perm: 'admin.configurar' },
     { key: 'campanhas', label: 'Campanhas', icon: 'campaign', view: 'campaigns', perm: 'campanhas.gerenciar' },
     { key: 'equipe', label: 'Chat da equipe', icon: 'team', view: 'team' },
     { key: 'painel', label: 'Painel gerencial', icon: 'dash', view: 'dashboard', perm: 'relatorios.ver' },

@@ -6,6 +6,7 @@
 //   lead / orçamento -> admins (menos o vendedor que fez)
 //   solicitacao      -> admins (pedido do comercial para a fábrica)
 //   op pronta        -> vendedor do pedido + admins
+//   cadastro         -> Luiz (admin): a IA juntou fatura, documento e e-mail; falta preencher o link da iGreen
 //   zap              -> vendedor que recebeu a conversa do WhatsApp (a IA do ZapDesk passou para ele)
 // O admin liga/desliga cada tipo em Admin → Avisos (hz_config.avisos_admin).
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -76,6 +77,15 @@ Deno.serve(async (req) => {
       if (!ev.perfil) return json({ ok: true, nada: "sem vendedor" });
       para = [String(ev.perfil)];
       aviso = { title: `💬 WhatsApp: ${corta(String(ev.cliente || "cliente"), 40)} é seu`, body: ev.ia ? corta(`${ev.ia} passou para você. ${ev.motivo || ""}`) : "Novo atendimento do WhatsApp para você. Toque para abrir.", url: `https://luizcastrosax.github.io/zapdesk/#/inbox/${Number(ev.conv) || ""}`, tag: `zap-${Number(ev.conv) || 0}` };
+    } else if (ev.tipo === "cadastro") {
+      if (!ev.perfil) return json({ ok: true, nada: "sem perfil" });
+      para = [String(ev.perfil)];
+      aviso = { title: "🔔 Preencher cadastro agora", body: `Preencher cadastro do cliente ${corta(String(ev.cliente || "novo"), 60)} agora. Toque para abrir.`, url: `https://luizcastrosax.github.io/zapdesk/#/inbox/${Number(ev.conv) || ""}`, tag: `cad-${Number(ev.conv) || 0}` };
+    } else if (ev.tipo === "lembrete") {
+      if (!ev.perfil) return json({ ok: true, nada: "sem perfil" });
+      const n = Number(ev.n) || 1, q = `${n} ${n === 1 ? "mensagem pronta" : "mensagens prontas"}`;
+      para = [String(ev.perfil)];
+      aviso = { title: ev.summit ? "📣 Hora de avisar o Summit" : "⏰ Lembretes de hoje", body: `${q} para enviar. Toque para abrir a lista.`, url: "https://luizcastrosax.github.io/zapdesk/#/lembretes", tag: ev.summit ? "lem-summit" : "lem-dia" };
     } else return json({ ok: false, erro: "evento desconhecido" }, 400);
 
     para = [...new Set(para.filter(Boolean))];
