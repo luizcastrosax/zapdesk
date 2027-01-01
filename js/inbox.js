@@ -89,7 +89,8 @@ Z.views.inbox = (() => {
             <button data-box="all">Todas</button>
           </div>
           <div class="row"><input class="input" id="q" placeholder="Buscar nome, telefone, nº do ticket ou texto" aria-label="Buscar">
-            <button class="btn sm" id="ftoggle" aria-expanded="false" title="Filtros">Filtros</button></div>
+            <button class="btn sm" id="ftoggle" aria-expanded="false" title="Filtros">Filtros</button>${Z.me?.role === 'admin' ? '<button class="btn sm" id="selec" aria-pressed="false" title="Selecionar conversas para apagar">Selecionar</button>' : ''}</div>
+          <div class="ap-barra hidden" id="apbarra"><button class="btn sm" id="ap-todas">Marcar todas</button><button class="btn sm" id="ap-testes">Só os testes</button><span class="spacer"></span><button class="btn sm danger" id="ap-vai" disabled>Apagar</button></div>
           <div class="filters hidden" id="filters">
             <select class="input" data-f="channel" aria-label="Canal">${Z.options(Z.lookups.channels, '', 'name', 'Todos os números')}</select>
             <select class="input" data-f="department" aria-label="Setor">${Z.options(Z.lookups.departments, '', 'name', 'Todos os setores')}</select>
@@ -115,6 +116,14 @@ Z.views.inbox = (() => {
     Z.$$('[data-f]', root).forEach(el => el.onchange = () => { S.filters[el.dataset.f] = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value; load(); });
     Z.$('#fclear', root).onclick = () => { S.filters = { q: S.filters.q }; Z.$$('[data-f]', root).forEach(el => el.type === 'checkbox' ? el.checked = false : el.value = ''); load(); };
 
+    S.sel = null;   // Set com as conversas marcadas; null = fora do modo de seleção
+    const bsel = Z.$('#selec', root);
+    if (bsel) {
+      bsel.onclick = () => { S.sel = S.sel ? null : new Set(); renderList(); };
+      Z.$('#ap-todas', root).onclick = () => { const todas = S.list.every(c => S.sel.has(c.id)); S.list.forEach(c => todas ? S.sel.delete(c.id) : S.sel.add(c.id)); renderList(); };
+      Z.$('#ap-testes', root).onclick = Z.guard(async () => { const t = await Z.apagar.testes(); if (!S.sel) return; S.sel = new Set(t); renderList(); if (!t.length) Z.toast('Não há conversas de teste.'); });
+      Z.$('#ap-vai', root).onclick = () => apagar([...S.sel]);
+    }
     S.offs = [
       Z.on('message:new', onMessage),
       Z.on('message:status', ({ messageId, status }) => { const m = S.msgs.find(x => x.id === messageId); if (m) { m.status = status; renderMsgs(true); } }),
@@ -137,8 +146,26 @@ Z.views.inbox = (() => {
     if (S.pendingOpen) { open(S.pendingOpen); S.pendingOpen = null; }
   }
 
+  // Apaga (com lista e confirmação) e volta para a caixa de entrada sem a conversa aberta.
+  const apagar = Z.guard(async (ids) => {
+    if (!ids.length || !await Z.apagar.confirmar(ids)) return;
+    if (S.cur && ids.includes(S.cur.id)) {
+      S.cur = null; S.msgs = []; history.replaceState(null, '', '#/inbox');
+      Z.$('#ibx', S.root).classList.remove('chatopen', 'showside');
+      Z.$('#chat', S.root).innerHTML = '<div class="empty" style="margin:auto"><strong>Conversa apagada</strong>Selecione outra conversa.</div>'; Z.$('#side', S.root).innerHTML = '';
+    }
+    S.sel = null; await load();
+  });
+  function pintarSelecao() {
+    const b = Z.$('#selec', S.root); if (!b) return;
+    b.textContent = S.sel ? 'Cancelar' : 'Selecionar'; b.setAttribute('aria-pressed', !!S.sel);
+    Z.$('#apbarra', S.root).classList.toggle('hidden', !S.sel);
+    const v = Z.$('#ap-vai', S.root); v.disabled = !S.sel?.size; v.textContent = S.sel?.size ? `Apagar (${S.sel.size})` : 'Apagar';
+  }
+
   function renderList() {
     const el = Z.$('#convs', S.root); if (!el) return;
+    pintarSelecao();
     for (const k of ['mine', 'queue']) { const b = Z.$('#c-' + k, S.root); const n = S.counts[k] || 0; b.textContent = n; b.classList.toggle('hidden', !n); }
     Z.app?.setBadge('inbox', S.counts.queue || 0);
     if (!S.list.length) {
@@ -149,8 +176,8 @@ Z.views.inbox = (() => {
     }
     el.innerHTML = S.list.map(c => {
       const w = Z.waitState(c);
-      return `<div class="conv ${S.cur?.id === c.id ? 'on' : ''}" data-id="${c.id}" tabindex="0" role="button">
-        ${Z.avatar(c.contact_name || c.wa_id, c.wa_id)}
+      return `<div class="conv ${S.cur?.id === c.id ? 'on' : ''}" data-id="${c.id}" tabindex="0" role="${S.sel ? 'checkbox' : 'button'}" ${S.sel ? `aria-checked="${S.sel.has(c.id)}"` : ''}>
+        ${S.sel ? `<span class="ap-marca ${S.sel.has(c.id) ? 'on' : ''}" aria-hidden="true">${S.sel.has(c.id) ? '✓' : ''}</span>` : Z.avatar(c.contact_name || c.wa_id, c.wa_id)}
         <div style="min-width:0">
           <div class="name">${esc(c.contact_name || Z.phone(c.wa_id))}</div>
           <div class="prev">${esc(c.last_message_preview || '')}</div>
@@ -170,7 +197,7 @@ Z.views.inbox = (() => {
         ${w ? `<span class="wait ${w.cls}" style="width:${w.pct}%"></span>` : ''}
       </div>`;
     }).join('');
-    Z.$$('.conv', el).forEach(n => { n.onclick = () => open(+n.dataset.id); n.onkeydown = (e) => e.key === 'Enter' && open(+n.dataset.id); });
+    Z.$$('.conv', el).forEach(n => { const ir = () => { const id = +n.dataset.id; if (!S.sel) return open(id); S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); renderList(); }; n.onclick = ir; n.onkeydown = (e) => e.key === 'Enter' && ir(); });
   }
 
   async function open(id) {
@@ -277,6 +304,7 @@ Z.views.inbox = (() => {
         ${c.status !== 'resolved' ? '<button class="btn sm" data-act="resolved">Encerrar</button>' : '<button class="btn sm" data-act="open">Reabrir</button>'}
         <button class="btn sm" data-act="fabrica" title="Mandar pedido para a Fábrica Horizontal">🏭 Fábrica</button>
         <span id="iaslot"></span>
+        ${Z.me?.role === 'admin' ? '<button class="btn sm danger" id="apconv" title="Apagar esta conversa">Apagar</button>' : ''}
         <button class="btn sm ghost" id="showside" aria-label="Detalhes do contato">Detalhes</button>
       </div>
       <div class="msgs" id="msgs"></div>
@@ -296,6 +324,7 @@ Z.views.inbox = (() => {
     pintarIA();
 
     Z.$('#back', chat).onclick = () => { Z.$('#ibx', S.root).classList.remove('chatopen'); S.cur = null; history.replaceState(null, '', '#/inbox'); renderList(); };
+    const bap = Z.$('#apconv', chat); if (bap) bap.onclick = () => apagar([c.id]);
     Z.$('#showside', chat).onclick = () => Z.$('#ibx', S.root).classList.toggle('showside');
     Z.$$('[data-mode]', chat).forEach(b => b.onclick = () => { S.mode = b.dataset.mode; renderChat(); Z.$('#txt', S.root).focus(); });
     Z.$$('[data-act]', chat).forEach(b => b.onclick = () => action(b.dataset.act));

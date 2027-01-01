@@ -311,3 +311,12 @@ svg.chart text { fill: var(--ink-3); font-size: 10px; font-family: var(--font); 
  .pagehead .input { width:100%; }
  #tf { flex-wrap:wrap; }
 }
+
+/* Apagar conversas */
+.ap-barra { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.ap-barra.hidden { display: none; }
+.ap-marca { width: 24px; height: 24px; margin: 7px; border: 2px solid var(--ink-3); border-radius: 7px; display: grid; place-items: center; font-weight: 700; font-size: 14px; line-height: 1; }
+.ap-marca.on { background: var(--tide); border-color: var(--tide); color: var(--surface); }
+.ap-lista { max-height: 38dvh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; }
+.ap-lista > div { display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: baseline; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.ap-lista > div:last-child { border-bottom: 0; }
