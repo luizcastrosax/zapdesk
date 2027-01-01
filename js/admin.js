@@ -278,10 +278,11 @@ Z.views.admin = (() => {
       const t = Date.now() - desde, espera = fim?.direction === 'in' && !humano && t > 12000 && t < 120000;
       const chave = msgs.length + '|' + espera + '|' + msgs.map(m => (m.body || '').length).join(); if (chave === ultimo) return; ultimo = chave;
       box.innerHTML = msgs.map(m => m.direction === 'system' ? `<div class="msg system">${esc(m.body)}</div>`
-        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : canal.nome}</div>${m.type === 'audio' && m.media_url ? `<audio src="${esc(Z.midia(m.media_url))}" controls preload="none" style="max-width:100%"></audio>` : ''}<span class="txt">${m.type === 'audio' ? '<small class="muted">Transcrição: </small>' : ''}${esc(m.body || (m.type === 'audio' ? 'transcrevendo…' : ''))}</span></div>`).join('')
+        : `<div class="msg ${m.direction === 'in' ? 'out' : m.direction === 'note' ? 'note' : 'in'}"><div class="author">${m.direction === 'in' ? 'Cliente' : m.direction === 'note' ? 'Aviso para a equipe' : canal.nome}</div>${m.type === 'audio' && m.media_url ? `<audio src="${esc(Z.midia(m.media_url))}" controls preload="none" style="max-width:100%"></audio>` : m.type === 'image' && m.media_url ? `<a href="${esc(Z.midia(m.media_url))}" target="_blank" rel="noopener"><img src="${esc(Z.midia(m.media_url))}" alt="Imagem enviada"></a>` : ''}<span class="txt">${m.type === 'audio' ? '<small class="muted">Transcrição: </small>' : ''}${esc(m.body || (m.type === 'audio' ? 'transcrevendo…' : '')).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>')}</span></div>`).join('')
         + (espera ? `<div class="msg system">${esc(canal.nome)} está respondendo…</div>` : '')
         + (humano ? '<div class="msg system">A partir daqui a equipe assume. Toque em Novo cliente para outro teste.</div>' : '');
       box.scrollTop = box.scrollHeight;
+      box.querySelectorAll('img').forEach(i => { i.onload = () => { box.scrollTop = box.scrollHeight; }; });
     };
     const ler = async () => { const id = conv; if (!id) return; const m = await Z.api(`/conversations/${id}/messages`); if (id === conv) desenhar(m); };
     const relogio = setInterval(() => { if (!document.body.contains(box)) return clearInterval(relogio); ler().catch(() => {}); }, 1500);
