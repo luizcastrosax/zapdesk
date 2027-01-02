@@ -5,7 +5,7 @@ import * as Cpf from './cpf.ts';
 export const MSG = {
   fatura: 'O desconto é calculado de acordo com a sua conta de luz. Para eu te passar o valor certo, pode me enviar uma foto inteira ou o PDF da última fatura? A análise é gratuita e sem compromisso.',
   documento: 'Recebi sua fatura, obrigado! Veja como funciona: a distribuidora continua a mesma, sem obra e sem fidelidade. O desconto costuma começar entre 90 e 120 dias após a adesão, podendo chegar a 6 meses. Em algumas regiões, chegam dois boletos: o da distribuidora e o da iGreen.\n\nPara realizarmos o seu cadastro na iGreen, preciso da frente e do verso do seu RG ou CNH e do seu e-mail. Podemos seguir?',
-  seguranca: 'Tudo certo, obrigado pela confiança! Agora nós preenchemos o cadastro para você. Para sua segurança: nunca pedimos senha, código, cartão ou Pix para fazer o cadastro.',
+  seguranca: 'Tudo certo, obrigado pela confiança! Agora vou preencher o seu cadastro. Nunca pedimos senha, cartão ou Pix. No final, a iGreen manda um código para confirmar o seu telefone, e eu te aviso antes.',
   golpe: 'Sua pergunta é muito justa. Você pode pesquisar a iGreen Energy e conferir meu nome como consultor licenciado no site oficial. Envie seus dados somente quando se sentir seguro.',
 };
 const LINK = 'https://green.igreenenergy.com.br/autoconexao/?id=95334&desc=min';
@@ -65,9 +65,7 @@ export async function avancar(sql: any, x: any, conv: number, hist: any[], f: { 
   let c = await atual(sql, conv);
   if (c?.status === 'outro_consultor' || Cpf.avisado(hist)) return { cad: c, regra: Cpf.regra(hist) };
   if (!c) return null;
-  if (c.status === 'pronto') return { cad: c, regra: hist.some((m: any) => m.direction === 'out' && m.body?.includes('Seu cadastro está pronto'))
-    ? 'O cadastro deste cliente já foi feito. Falta ele assinar pelo link que a iGreen envia. Não peça fatura nem documento. Problema com o link ou a assinatura: passar_humano = true.'
-    : 'Este cliente já mandou a fatura e o documento, e a equipe está preenchendo o cadastro. Não peça nada de novo. Se ele perguntar do andamento ou quiser mudar algo, passar_humano = true.' };
+  if (c.status === 'pronto') return { cad: c, regra: Cpf.pronto(hist) };
   const texto = foto ? '' : String(x.body || '');
   let email = texto.match(EMAIL)?.[0] || Cpf.emailAceito(texto, hist);
   const duvidoso = email && Cpf.emailEstranho(email) && !Cpf.jaConfirmou(email, hist) ? email : '';

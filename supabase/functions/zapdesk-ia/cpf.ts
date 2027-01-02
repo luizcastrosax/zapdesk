@@ -32,3 +32,11 @@ export const emailAceito = (texto: string, hist: any[]) => {
   const ult = hist.filter(m => m.direction === 'out').at(-1)?.body ?? '';
   return ult.startsWith(PERGUNTA) && /^\s*(sim|s|isso|isso mesmo|é|e|é sim|e sim|é isso|correto|certo|exato|exatamente|confirmo|está certo|ta certo|tá certo|esse mesmo|é esse|pode ser)\b[\s\p{L}.,!]{0,25}$/iu.test(texto) && !/n[aã]o|errad/i.test(texto) ? ult.slice(PERGUNTA.length).split(' mesmo?')[0] : '';
 };
+
+// Cadastro já recolhido. Só o Luiz pede o código de confirmação (respostas rápidas /codigo e /codigochegou); a IA apenas esclarece.
+export const pronto = (hist: any[]) => {
+  const feito = saiu(hist, 'Seu cadastro está pronto') || saiu(hist, 'Cadastro preenchido!');
+  return `${feito ? 'O cadastro deste cliente já foi preenchido. Falta ele ler o contrato e, se concordar, assinar com reconhecimento facial no próprio celular, pelo link que a iGreen envia. Só ele pode assinar. Não peça fatura nem documento. Problema com o link ou a assinatura: passar_humano = true.'
+    : 'Este cliente já mandou a fatura e o documento, e o cadastro está sendo preenchido. Não peça nada de novo. Se ele perguntar do andamento ou quiser mudar algo, passar_humano = true.'}
+CÓDIGO DE CONFIRMAÇÃO: você NUNCA pede, repete ou confirma código. ${feito ? 'O cadastro já passou dessa etapa: se ele receber outro código, oriente a não passar a ninguém.' : 'Se ele perguntar, diga que a iGreen manda um código para confirmar o telefone, que você avisa antes de ele chegar e que, se preferir não passar, pode concluir pelo link oficial.'} Código que chega por SMS ou fala em registrar o WhatsApp não deve ser enviado a ninguém. Se ele mandar um código, disser que recebeu um ou desconfiar, passar_humano = true.`;
+};
