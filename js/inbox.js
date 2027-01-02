@@ -203,6 +203,7 @@ Z.views.inbox = (() => {
   async function open(id) {
     try {
       const [conv, msgs] = await Promise.all([Z.api('/conversations/' + id), Z.api(`/conversations/${id}/messages`)]);
+      if (S.cur?.id !== conv.id) Z.$('#ibx', S.root).classList.remove('showside');
       S.cur = conv; S.msgs = msgs;
       history.replaceState(null, '', '#/inbox/' + id);
       Z.$('#ibx', S.root).classList.add('chatopen');
@@ -323,7 +324,7 @@ Z.views.inbox = (() => {
     renderMsgs();
     pintarIA();
 
-    Z.$('#back', chat).onclick = () => { Z.$('#ibx', S.root).classList.remove('chatopen'); S.cur = null; history.replaceState(null, '', '#/inbox'); renderList(); };
+    Z.$('#back', chat).onclick = () => { Z.$('#ibx', S.root).classList.remove('chatopen', 'showside'); S.cur = null; history.replaceState(null, '', '#/inbox'); renderList(); };
     const bap = Z.$('#apconv', chat); if (bap) bap.onclick = () => apagar([c.id]);
     Z.$('#showside', chat).onclick = () => Z.$('#ibx', S.root).classList.toggle('showside');
     Z.$$('[data-mode]', chat).forEach(b => b.onclick = () => { S.mode = b.dataset.mode; renderChat(); Z.$('#txt', S.root).focus(); });
@@ -513,6 +514,7 @@ Z.views.inbox = (() => {
     try { contact = await Z.api('/contacts/' + c.contact_id); } catch { /* sem permissão para detalhes */ }
     const otherTags = Z.lookups.tags.filter(t => !c.tags.some(x => x.id === t.id));
     side.innerHTML = `
+      <div class="sidetop"><button class="btn" id="closeside">‹ Voltar</button><strong>Detalhes</strong></div>
       <div class="contact">${Z.avatar(c.contact_name || c.wa_id, c.wa_id)}<h2>${esc(c.contact_name || 'Sem nome')}</h2>
         <span class="muted">${esc(Z.phone(c.wa_id))}</span>
         ${Z.can('contatos.editar') ? '<button class="btn sm" id="editc">Editar contato</button>' : ''}</div>
@@ -531,6 +533,7 @@ Z.views.inbox = (() => {
         ${(contact?.conversations || []).filter(x => x.id !== c.id).slice(0, 8).map(h => `<a href="#/inbox/${h.id}" class="small">#${h.id} · ${Z.fmtDate(h.created_at)} · ${Z.STATUS[h.status]}${h.assignee_name ? ' · ' + esc(h.assignee_name) : ''}</a>`).join('') || '<span class="muted small">Primeiro atendimento</span>'}
       </section>`;
 
+    Z.$('#closeside', side).onclick = () => Z.$('#ibx', S.root).classList.remove('showside');
     Z.$('#prio', side).onchange = Z.guard(async (e) => { S.cur = await Z.api(`/conversations/${c.id}/priority`, { body: { priority: e.target.value } }); load(); });
     const saveTags = async (ids) => { S.cur = await Z.api(`/conversations/${c.id}/tags`, { method: 'PUT', body: { tagIds: ids } }); renderSide(); load(); };
     Z.$('#addtag', side).onchange = Z.guard(async (e) => {

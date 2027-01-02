@@ -332,3 +332,12 @@ svg.chart text { fill: var(--ink-3); font-size: 10px; font-family: var(--font); 
 .lem-auto { align-items: flex-start; cursor: pointer; }
 .lem-auto input { width: 22px; height: 22px; flex: none; }
 .lem-p { padding: 8px 0; border-top: 1px solid var(--line, #ddd); }
+
+/* Detalhes do contato: voltar para a conversa */
+.sidetop { display: none; }
+@media (max-width: 1180px) {
+  .inbox.showside .side { padding-top: 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .sidetop { display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 1; margin: 0 -16px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .sidetop .btn { min-height: 44px; }
+}
+@media (max-width: 760px) { .inbox.showside .side { width: 100%; border-left: 0; } }
