@@ -65,7 +65,15 @@ export async function avancar(sql: any, x: any, conv: number, hist: any[], f: { 
   let c = await atual(sql, conv);
   if (c?.status === 'outro_consultor' || Cpf.avisado(hist)) return { cad: c, regra: Cpf.regra(hist) };
   if (!c) return null;
-  if (c.status === 'pronto') return { cad: c, regra: Cpf.pronto(hist) };
+  if (c.status === 'pronto') {
+    const r = Cpf.codigo(foto ? '' : String(x.body || ''), hist);
+    if (!r) return { cad: c, regra: Cpf.pronto(hist) };
+    await f.esperar();
+    if (!await f.vale()) return { fim: 'descartada' };
+    await f.enviar(r.texto);
+    if (r.motivo) await f.passar(r.motivo, 'Confira a conversa antes de usar qualquer código.');
+    return { fim: 'código' };
+  }
   const texto = foto ? '' : String(x.body || '');
   let email = texto.match(EMAIL)?.[0] || Cpf.emailAceito(texto, hist);
   const duvidoso = email && Cpf.emailEstranho(email) && !Cpf.jaConfirmou(email, hist) ? email : '';

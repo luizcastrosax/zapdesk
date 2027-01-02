@@ -38,5 +38,15 @@ export const pronto = (hist: any[]) => {
   const feito = saiu(hist, 'Seu cadastro está pronto') || saiu(hist, 'Cadastro preenchido!');
   return `${feito ? 'O cadastro deste cliente já foi preenchido. Falta ele ler o contrato e, se concordar, assinar com reconhecimento facial no próprio celular, pelo link que a iGreen envia. Só ele pode assinar. Não peça fatura nem documento. Problema com o link ou a assinatura: passar_humano = true.'
     : 'Este cliente já mandou a fatura e o documento, e o cadastro está sendo preenchido. Não peça nada de novo. Se ele perguntar do andamento ou quiser mudar algo, passar_humano = true.'}
-CÓDIGO DE CONFIRMAÇÃO: você NUNCA pede, repete ou confirma código. ${feito ? 'O cadastro já passou dessa etapa: se ele receber outro código, oriente a não passar a ninguém.' : 'Se ele perguntar, diga que a iGreen manda um código para confirmar o telefone, que você avisa antes de ele chegar e que, se preferir não passar, pode concluir pelo link oficial.'} Código que chega por SMS ou fala em registrar o WhatsApp não deve ser enviado a ninguém. Se ele mandar um código, disser que recebeu um ou desconfiar, passar_humano = true.`;
+Você NUNCA pede, repete ou confirma código de confirmação.`;
+};
+// Assunto sensível: a resposta sobre código é sempre fixa. Quem recebeu ou mandou código vai para o Luiz.
+const COD = 'É só para a iGreen confirmar que este número é seu. Eu aviso antes de ele chegar e, se você preferir não passar, te mando o link oficial e você mesmo conclui.';
+export const codigo = (t: string, hist: any[]) => {
+  const fala = /c[óo]digo/i.test(t), num = /(^|\D)\d{3}[\s.-]?\d{3}(?!\d)/.test(t) && !/@|R\$/.test(t);
+  if (!fala && !num) return null;
+  const feito = saiu(hist, 'Seu cadastro está pronto') || saiu(hist, 'Cadastro preenchido!');
+  if (feito) return { texto: 'O seu cadastro já passou dessa etapa. Por segurança, não passe esse código a ninguém, nem para mim. Vou verificar e te respondo por aqui.', motivo: 'cliente falou de código depois do cadastro' };
+  if (num || /cheg|receb|veio|mandaram|apareceu|golpe|desconf/i.test(t) || saiu(hist, COD)) return { texto: 'Obrigado por avisar! Vou conferir isso antes de seguir. Por segurança, não envie nenhum código agora e aguarde um instante, por favor.', motivo: 'cliente falou do código de confirmação' };
+  return { texto: COD, motivo: '' };
 };
