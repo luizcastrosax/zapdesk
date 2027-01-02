@@ -3,6 +3,9 @@
 import postgres from 'npm:postgres@3.4.5';
 import { jwtVerify } from 'npm:jose@5.9.6';
 import { rotaBiblioteca, trechosAprovados, ErroBiblioteca } from './biblioteca.ts';
+import * as Cad from './cadastro.ts';
+import * as Cont from './continuidade.ts';
+import * as Con from './conhecido.ts';
 import { Mp3Encoder } from 'npm:@breezystack/lamejs@1.2.7';
 const num = { to: 20, from: [20, 1700], parse: (x: string) => Number(x), serialize: (x: unknown) => String(x) };
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, { prepare: false, max: 2, idle_timeout: 20, connection: { search_path: 'zapdesk' }, types: { bigint: num } });
@@ -141,9 +144,10 @@ async function chamar(chave: string, modelos: string[], esperas: number[], corpo
   }
   throw new Error(ultimo);
 }
-const gemini = (chave: string, system: string, contents: unknown[]) => chamar(chave, MODELOS, ESPERAS, { systemInstruction: { parts: [{ text: system }] }, contents,
+const gemini = (chave: string, system: string, contents: unknown[], etapas?: string[]) => chamar(chave, MODELOS, ESPERAS, { systemInstruction: { parts: [{ text: system }] }, contents,
   generationConfig: { maxOutputTokens: 4096, thinkingConfig: { thinkingLevel: 'low' }, responseMimeType: 'application/json',
-    responseSchema: { type: 'OBJECT', required: ['mensagens', 'formato', 'passar_humano'], properties: {
+    responseSchema: { type: 'OBJECT', required: [...(etapas ? ['lic_etapa'] : []), 'mensagens', 'formato', 'passar_humano'], properties: {
+      ...(etapas ? { lic_etapa: { type: 'STRING', enum: etapas, description: 'etapa do SCRIPT DE LICENCIADO que vai agora, ou nenhuma' } } : {}),
       mensagens: { type: 'ARRAY', items: { type: 'STRING' }, description: 'UMA única mensagem de WhatsApp, curta, com quebras de linha se precisar' },
       formato: { type: 'STRING', enum: ['texto', 'audio'], description: 'como a resposta vai para o cliente' },
       passar_humano: { type: 'BOOLEAN' },
@@ -173,11 +177,11 @@ async function gravar(convId: number, direction: 'out' | 'note' | 'system', body
   if (direction === 'out') await sql`update conversations set last_message_at = now(), last_message_preview = ${body.slice(0, 120)}, first_response_at = coalesce(first_response_at, now()) where id = ${convId}`;
   await avisar(convId, m);
 }
-async function passar(convId: number, motivo: string, resumo: string, nome: string) {
+async function passar(convId: number, motivo: string, resumo: string, nome: string, paraAdmin = false) {
   await sql`insert into ia_conversas (conversation_id, estado, motivo) values (${convId}, 'humano', ${motivo})
     on conflict (conversation_id) do update set estado = 'humano', motivo = excluded.motivo, atualizado_em = now()`;
   // Vai direto para um vendedor (online, do setor, menos ocupado); sem vendedor cadastrado, para o administrador.
-  const [esc] = await sql`select zapdesk.ia_escolher_humano(${convId}) as uid`;
+  const [esc] = paraAdmin ? await sql`select id as uid from users where role = 'admin' and active = 1 order by id limit 1` : await sql`select zapdesk.ia_escolher_humano(${convId}) as uid`;
   const [dest] = esc?.uid ? await sql`update conversations set assignee_id = ${esc.uid}, status = 'open', priority = 'high'
     where id = ${convId} and assignee_id is null returning (select name from users where id = ${esc.uid}) as nome` : [];
   if (!dest) await sql`update conversations set status = 'queued', priority = 'high' where id = ${convId} and assignee_id is null`;
@@ -207,11 +211,35 @@ async function responder(msgId: number) {
     await avisar(conv, m);
     x.semFala = !fala || /^\(sem fala\)/i.test(fala);
   }
+  const fluxo = await Cad.ligado(sql, x);
+  const lic = await Cad.licLigado(sql, x);
+  if (fluxo) await Cad.registrar(sql, x, conv, msgId, URL_, SERVICE);
   if (x.estado !== 'ia' || x.assignee_id) return 'com humano';
-  const hist = (await sql`select id, direction, type, body, author_id from messages where conversation_id = ${conv} and direction in ('in','out') order by id desc limit 40`).reverse();
+  const hist = await Cont.historico(sql, conv) as any[];
   if (x.semFala) { await esperar(); await gravar(conv, 'out', `${hist.some((m: any) => m.direction === 'out') ? '' : `Oii! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.marca || x.empresa}. `}Não consegui ouvir seu áudio direito. Pode mandar de novo ou escrever pra mim?`, null, x.nome); return 'áudio sem fala'; }
+  let momento: string | undefined, cadId = 0;
+  if (fluxo) {
+    const a = await Cad.avancar(sql, x, conv, hist as any[], {
+      // foto: tempo humano inteiro; texto: só o bastante para a foto enviada junto ser registrada (a IA ainda espera depois)
+      esperar: () => ['text', 'audio'].includes(x.type) ? dormir(6_000) : esperar(),
+      vale: async () => { const [s] = await sql`select (select max(id) from messages where conversation_id = ${conv} and direction = 'in') ult, assignee_id from conversations where id = ${conv}`; return s.ult === msgId && !s.assignee_id; },
+      enviar: async t => { await esperar(); await gravar(conv, 'out', t, null, x.nome); },
+      passar: (m, r) => passar(conv, m, r, x.nome, true),
+      // Ficha digitada na nota interna: a leitura fica na zapdesk-cadastro, que recusa cliente real sem a cota paga.
+      transcrever: async id => {
+        const [s] = await sql`select value from settings where key = 'ia_secret'`;
+        const r = await fetch(`${URL_}/functions/v1/zapdesk-cadastro/transcrever`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-ia-segredo': s.value }, body: JSON.stringify({ id }), signal: AbortSignal.timeout(75_000) }).then(r => r.json()).catch(() => null);
+        if (r?.nota) await gravar(conv, 'note', r.nota);
+      } });
+    if (a && 'fim' in a) return 'cadastro: ' + a.fim;
+    if (a) { momento = a.regra; cadId = a.cad?.id ?? 0; }
+    x.instrucoes = x.instrucoes.replace('Não peça CPF nem documento: o consultor cuida do cadastro.', 'Sobre CPF e documento, siga o FLUXO DE CADASTRO.');
+    x.passar_quando = x.passar_quando.replace('disser que quer fazer o cadastro ou a análise e já informou o valor da conta; mandar a conta de luz; ', '');
+  }
   if (x.type !== 'text' && x.type !== 'audio') { await esperar(); await gravar(conv, 'out', 'Recebi seu arquivo! Vou chamar alguém da equipe para ver com você, tá?', null, x.nome); await passar(conv, 'cliente enviou arquivo (foto ou documento)', '', x.nome); return 'arquivo'; }
 
+  if (x.dados === 'campanhas_igreen') await dormir(5_000 - (Date.now() - inicio));   // a origem do anúncio é gravada uns 2 s depois da mensagem
+  const sabe = await Con.buscar(sql, x, conv, hist, Cad.mascarar);
   const precos = x.dados === 'precos_horizontal';
   const pecas = (precos ? await sql`select nome, tabela from public.hz_pecas where jsonb_typeof(tabela::jsonb) = 'array' order by nome` : []) as unknown as Peca[];
   const marcos = [x.minimo, 30, 50, 100, 300].filter((v: number, i: number, a: number[]) => v <= x.max_ia && a.indexOf(v) === i);
@@ -241,11 +269,17 @@ Exemplo: "Fechando a produção de 300 peças, o Essencial dos 3 modelos cai par
     const c = await sql`select nome, titulo, subtitulo, evento_data::text, evento_inicio::text, evento_local, regiao from public.campanhas where ativa order by ordem`;
     regras = 'CAMPANHAS NO AR (única fonte de data, horário e local; o que faltar aqui, diga que ainda será confirmado)\n' + c.map((k: any) =>
       `- ${k.nome}: ${[k.titulo, k.subtitulo, k.evento_data && 'data ' + k.evento_data.split('-').reverse().join('/'), k.evento_inicio && 'início ' + k.evento_inicio, k.produto === 'summit' || k.evento_data ? 'local ' + (k.evento_local || 'a confirmar') : '', k.regiao].filter(Boolean).join(' | ')}`).join('\n')
-      + '\n\nVALORES: não escreva percentual nenhum e só repita valor em dinheiro que o próprio cliente disse.';
+      + '\n\nVALORES: não escreva percentual nenhum e só repita valor em dinheiro que o próprio cliente disse.\nDISTRIBUIDORA: não diga o nome dela se a pessoa não informou; fale "a sua distribuidora".';
   }
+  if (fluxo) regras += '\n\n' + Cad.regras(momento);
+  if (lic) { Cad.ajustarLic(x); regras += '\n\n' + Cad.regrasLic(); }
   // Biblioteca: só material aprovado e dentro da validade, escolhido pelo que o cliente falou por último.
   const biblio = await trechosAprovados(sql, x.agente_id, hist.filter((m: any) => m.direction === 'in').slice(-3).map((m: any) => m.body ?? '').join(' ')).catch(() => '');
   const system = `${x.instrucoes}
+
+${Cont.regras(hist, lic)}
+
+${sabe.texto}
 
 ${x.conhecimento}
 
@@ -264,10 +298,19 @@ ${hist.some((m: any) => m.direction === 'out') ? 'Você já cumprimentou nesta c
     : `ESTA É A SUA PRIMEIRA RESPOSTA: cumprimente de forma leve, de acordo com a hora, e diga só o seu primeiro nome junto com a loja (ex.: "Oii, boa noite! Aqui é ${artigo(x.nome)} ${x.nome}, da ${x.marca || x.empresa}."), já emendando no que o cliente disse. Não diga "assistente virtual" nem descreva o que você é.`)}
 Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date().toLocaleTimeString('pt-BR', { timeZone: 'America/Maceio', hour: '2-digit', minute: '2-digit' })} (horário de Maceió).`;
 
-  const falaCliente = hist.filter((m: any) => m.direction === 'in').map((m: any) => m.body ?? '').join(' ');
+  // Voltou só com um "oi" no meio do caminho: retoma a última pendência, sem passar pela IA.
+  const volta = fluxo && lic && !cadId ? Cont.retomar(hist, x.body || '') : '';
+  if (volta) {
+    await esperar();
+    const [s] = await sql`select (select max(id) from messages where conversation_id = ${conv} and direction = 'in') ult, assignee_id from conversations where id = ${conv}`;
+    if (s.ult !== msgId || s.assignee_id) return 'descartada';
+    await gravar(conv, 'out', volta, null, x.nome);
+    return 'retomada';
+  }
+  const falaCliente = hist.filter((m: any) => m.direction === 'in').map((m: any) => m.body ?? '').join(' ') + ' ' + sabe.fonte;
   const contents: any[] = [];
-  for (const m of hist as any[]) {
-    const role = m.direction === 'in' ? 'user' : 'model', t = (m.direction === 'in' && m.type === 'audio' ? '[mandou áudio] ' : '') + (m.body || '(vazio)');
+  for (const m of hist.slice(-50)) {
+    const role = m.direction === 'in' ? 'user' : 'model', t = (m.direction === 'in' && m.type === 'audio' ? '[mandou áudio] ' : '') + (m.direction === 'in' && fluxo ? Cad.mascarar(m.body || `[${m.type}]`) : m.body || `[${({ video: 'vídeo enviado', image: 'imagem enviada', document: 'documento enviado', audio: 'áudio enviado' } as Record<string, string>)[m.type] ?? 'sem texto'}]`);
     const u = contents.at(-1);
     if (u?.role === role) u.parts[0].text += '\n' + t; else contents.push({ role, parts: [{ text: t }] });
   }
@@ -277,15 +320,24 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
     if (!/^(AIza|AQ\.)/.test(cofre?.valor ?? '')) throw new Error('chave do Gemini ausente');
     while (tent < 3) {
       tent++;
-      const r = await gemini(cofre.valor, system, contents);
+      const r = await gemini(cofre.valor, system, contents, lic ? Cad.ETAPAS_LIC : undefined);
       entrada += r.entrada; saida += r.saida; modelo = r.modelo;
       let o: any; try { o = JSON.parse(r.texto); } catch { erro = 'resposta fora do formato'; continue; }
-      const feitas = (o.mensagens ?? []).map((t: string) => preencher(String(t).trim(), pecas, x, falaCliente)).filter((p: any) => p.out || p.erros.length).slice(0, 3);
+      let etapa: string = lic && o.lic_etapa in Cad.LIC ? o.lic_etapa : '';
+      if (lic && !etapa && Con.abreLicenciado(sabe, x.body || '') && !Cont.etapaJaFeita('busca', hist)) etapa = 'busca';
+      if (lic) etapa = Cad.travarLic(etapa, hist as any[], x.body || '');
+      const ms = o.mensagens ?? [];
+      const feitas = (etapa ? ['ok'] : fluxo && /pedir_fatura/.test(ms) ? [ms.join('\n\n')] : ms).map((t: string) => preencher(fluxo ? Cad.expandir(String(t).trim(), Cont.jaPediuFatura(hist) ? Cont.FATURA_CURTA : undefined) : String(t).trim(), pecas, x, falaCliente)).filter((p: any) => p.out || p.erros.length).slice(0, 3);
       const erros = feitas.flatMap((p: any) => p.erros);
+      const refeita = !!etapa && Cont.etapaJaFeita(etapa, hist);
+      if (tent < 2 && refeita) erros.push(`a etapa ${etapa} já foi feita nesta conversa; use a próxima etapa da ordem ou "nenhuma"`);
+      if (tent < 2 && !etapa && Cont.repetida(feitas.map((p: any) => p.out).join(' '), hist)) erros.push('você já fez essa pergunta e a pessoa já respondeu; aproveite a resposta dela e siga adiante');
+      const jaSabe = etapa ? '' : Con.perguntaRepetida(feitas.map((p: any) => p.out).join(' '), sabe);
+      if (tent < 3 && jaSabe) erros.push(`a pessoa já informou isso, não pergunte: "${jaSabe}". Use o que já sabemos e siga para o próximo passo`);
       if (!feitas.length) erros.push('nenhuma mensagem');
       if (erros.length) {
         erro = erros.join('; ');
-        contents.push({ role: 'model', parts: [{ text: r.texto || '{}' }] }, { role: 'user', parts: [{ text: `[SISTEMA, não é o cliente] Resposta recusada: ${erro}. Reescreva a resposta ao cliente corrigindo isso.` }] });
+        contents.push({ role: 'model', parts: [{ text: r.texto || '{}' }] }, { role: 'user', parts: [{ text: `[SISTEMA, não é o cliente] Resposta recusada: ${erro}. Reescreva a resposta ao cliente corrigindo isso, sem deixar de responder o que ele perguntou por último.` }] });
         continue;
       }
       // Se o cliente escreveu de novo ou um humano entrou enquanto a IA pensava, esta resposta é descartada.
@@ -295,6 +347,9 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       await sql`insert into ia_conversas (conversation_id) values (${conv}) on conflict do nothing`;
       // Uma mensagem só por resposta: a Meta conta cada mensagem na cota grátis mensal.
       let final = feitas.map((f: any) => f.out).join('\n\n');
+      if (etapa) final = refeita ? Cont.curta(etapa) : Cad.textoLic(etapa, !hist.some((m: any) => m.direction === 'out'));
+      if (fluxo && !etapa && !o.passar_humano) final += Con.proximo(final, x.body || '', hist, sabe, Cad.MSG.fatura);
+      if (refeita) etapa = '';
       // Sem emoji nas respostas das atendentes (pedido do Luiz): remove qualquer emoji que escape das instruções.
       const EMO = '[\\p{Extended_Pictographic}\\u{1F1E6}-\\u{1F1FF}\\u{FE0F}\\u{200D}\\u{20E3}]';
       final = final.replace(new RegExp(`(?<=[\\p{L}\\d])\\s*${EMO}+\\s*(?=\\p{Lu})`, 'gu'), '. ').replace(new RegExp(EMO, 'gu'), '').replace(/[ \t]+([.,!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
@@ -307,7 +362,12 @@ Cliente: ${x.cliente || 'nome não informado'}. Hoje: ${new Date().toLocaleDateS
       await gravar(conv, 'out', final, voz?.url ?? null, x.nome);
       const nota = voz?.url ? anotar(feitas.map((f: any) => f.precos)) : '';
       if (nota) await gravar(conv, 'out', nota, null, x.nome);   // preço falado também vai por escrito
-      if (o.passar_humano) await passar(conv, o.motivo || 'não informado', o.resumo || '', x.nome);
+      const filtros = ([['O que busca', 'busca'], ['Formar carteira de clientes', 'perfil'], ['Investir cerca de R$ 200 por mês', 'disposicao']] as const).map(([t, e]) => `${t}: ${Cont.respostaA(e, hist) || 'não respondeu'}`).join('\n');
+      if (cadId && final.includes(Cad.MSG.documento)) await sql`update cadastros_igreen set status = 'aguardando_documento', atualizado_em = now() where id = ${cadId} and status = 'aguardando_fatura'`;
+      if (etapa === 'horario') await passar(conv, 'marcar apresentação de negócio (licenciado)', `Dia e horário pedidos: ${x.body}\n${filtros}\nConfirme o horário com a pessoa por aqui.`, x.nome, true);
+      else if (etapa === 'link') await passar(conv, 'quer se cadastrar como licenciado', `Recebeu o valor e o link oficial para se cadastrar.\n${filtros}`, x.nome, true);
+      else if (etapa === 'cliente') await gravar(conv, 'note', 'Gostou da licença, mas não pode investir agora. Recebeu a oferta de entrar como cliente. Vale retomar a licença mais à frente.');
+      else if (o.passar_humano && !etapa) await passar(conv, o.motivo || 'não informado', o.resumo || '', x.nome, !!cadId || /licenci/i.test(`${o.motivo} ${o.resumo}`));
       return 'ok';
     }
     throw new Error(erro);
@@ -390,4 +450,5 @@ Deno.serve(async (req) => {
   if (typeof EdgeRuntime !== 'undefined') { EdgeRuntime.waitUntil(tarefa); return json({ ok: true, r: 'agendada' }); }
   await tarefa; return json({ ok: true });
 });
+
 

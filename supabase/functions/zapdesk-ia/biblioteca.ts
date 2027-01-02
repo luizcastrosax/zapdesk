@@ -138,3 +138,4 @@ export async function rotaBiblioteca(sql: Sql, b: Record<string, unknown>, userI
 }
 
 export { Erro as ErroBiblioteca };
+
