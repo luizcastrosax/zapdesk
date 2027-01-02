@@ -341,3 +341,11 @@ svg.chart text { fill: var(--ink-3); font-size: 10px; font-family: var(--font); 
   .sidetop .btn { min-height: 44px; }
 }
 @media (max-width: 760px) { .inbox.showside .side { width: 100%; border-left: 0; } }
+
+/* Cor por marca: Horizontal puxa para o azul, iGreen para o verde */
+.mc-hz { --mc: #2f7fd6; } .mc-ig { --mc: #1fa463; }
+.conv.mc { background: color-mix(in srgb, var(--mc) 12%, var(--surface)); box-shadow: inset 4px 0 0 var(--mc); }
+.conv.mc:hover { background: color-mix(in srgb, var(--mc) 17%, var(--surface)); }
+.conv.mc.on { background: color-mix(in srgb, var(--mc) 28%, var(--surface)); }
+.mc .chip-mc { background: color-mix(in srgb, var(--mc) 20%, var(--surface)); color: color-mix(in srgb, var(--mc) 55%, var(--ink)); border-color: transparent; }
+.chathead.mc { background: color-mix(in srgb, var(--mc) 9%, var(--surface)); box-shadow: inset 0 3px 0 var(--mc); }

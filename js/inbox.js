@@ -163,6 +163,9 @@ Z.views.inbox = (() => {
     const v = Z.$('#ap-vai', S.root); v.disabled = !S.sel?.size; v.textContent = S.sel?.size ? `Apagar (${S.sel.size})` : 'Apagar';
   }
 
+  // Cor da marca pelo número que recebeu a conversa: Horizontal azul, iGreen verde.
+  const marca = (c) => /horizontal|mayara/i.test(c.channel_name || '') ? 'mc mc-hz' : /igreen|luiz castro/i.test(c.channel_name || '') ? 'mc mc-ig' : '';
+
   function renderList() {
     const el = Z.$('#convs', S.root); if (!el) return;
     pintarSelecao();
@@ -176,7 +179,7 @@ Z.views.inbox = (() => {
     }
     el.innerHTML = S.list.map(c => {
       const w = Z.waitState(c);
-      return `<div class="conv ${S.cur?.id === c.id ? 'on' : ''}" data-id="${c.id}" tabindex="0" role="${S.sel ? 'checkbox' : 'button'}" ${S.sel ? `aria-checked="${S.sel.has(c.id)}"` : ''}>
+      return `<div class="conv ${marca(c)} ${S.cur?.id === c.id ? 'on' : ''}" data-id="${c.id}" tabindex="0" role="${S.sel ? 'checkbox' : 'button'}" ${S.sel ? `aria-checked="${S.sel.has(c.id)}"` : ''}>
         ${S.sel ? `<span class="ap-marca ${S.sel.has(c.id) ? 'on' : ''}" aria-hidden="true">${S.sel.has(c.id) ? '✓' : ''}</span>` : Z.avatar(c.contact_name || c.wa_id, c.wa_id)}
         <div style="min-width:0">
           <div class="name">${esc(c.contact_name || Z.phone(c.wa_id))}</div>
@@ -185,7 +188,7 @@ Z.views.inbox = (() => {
             ${c.priority === 'urgent' || c.priority === 'high' ? `<span class="chip prio-${c.priority}">${Z.PRIO[c.priority]}</span>` : ''}
             ${c.status === 'pending' ? '<span class="chip">Aguardando cliente</span>' : ''}
             ${S.box !== 'mine' && c.assignee_name ? `<span class="chip" style="--c:var(--blue)">${esc(c.assignee_name.split(' ')[0])}</span>` : ''}
-            ${Z.lookups.channels.length > 1 ? `<span class="chip">${esc(c.channel_name)}</span>` : ''}
+            ${Z.lookups.channels.length > 1 ? `<span class="chip chip-mc">${esc(c.channel_name)}</span>` : ''}
             ${c.tags.map(t => Z.chip(t)).join('')}
           </div>
         </div>
@@ -294,7 +297,7 @@ Z.views.inbox = (() => {
     const chat = Z.$('#chat', S.root);
     const mine = c.assignee_id === Z.me.id;
     chat.innerHTML = `
-      <div class="chathead">
+      <div class="chathead ${marca(c)}">
         <button class="btn sm back" id="back" aria-label="Voltar para a lista">‹</button>
         ${Z.avatar(c.contact_name || c.wa_id, c.wa_id)}
         <div class="who"><b>${esc(c.contact_name || Z.phone(c.wa_id))}</b>
