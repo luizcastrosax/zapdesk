@@ -164,3 +164,9 @@
   if (Z.token) start();
   else entrarComRadar(sessaoRadarLocal()).then(ok => { if (!ok && !Z.token) loginScreen(); });
 })();
+
+// Celular: ao fechar o teclado, o iPhone às vezes deixa a página deslocada. Volta ao lugar, sem mexer no zoom feito com os dedos.
+addEventListener('focusout', () => setTimeout(() => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || (window.visualViewport?.scale ?? 1) > 1.05) return;
+  if (scrollX || scrollY) scrollTo(0, 0);
+}, 120));

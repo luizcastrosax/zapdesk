@@ -349,3 +349,21 @@ svg.chart text { fill: var(--ink-3); font-size: 10px; font-family: var(--font); 
 .conv.mc.on { background: color-mix(in srgb, var(--mc) 28%, var(--surface)); }
 .mc .chip-mc { background: color-mix(in srgb, var(--mc) 20%, var(--surface)); color: color-mix(in srgb, var(--mc) 55%, var(--ink)); border-color: transparent; }
 .chathead.mc { background: color-mix(in srgb, var(--mc) 9%, var(--surface)); box-shadow: inset 0 3px 0 var(--mc); }
+
+/* Celular: a tela fica sempre no esquadro. Campo com letra menor que 16px faz o iPhone dar zoom sozinho. O zoom com dois dedos continua. */
+@media (pointer: coarse), (max-width: 760px) {
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea, .input, .filters .input { font-size: 16px !important; }
+  html, body { overflow: hidden; overscroll-behavior: none; }
+}
+@media (max-width: 760px) {
+  .inbox, .inbox.noside { grid-template-columns: minmax(0, 1fr); }
+  .chat > *, .composer > * { min-width: 0; max-width: 100%; }
+  .composer { grid-template-columns: minmax(0, 1fr); }
+  .composer .modes { flex-wrap: wrap; }
+  .msgs { padding-inline: 12px; overflow-x: hidden; }
+  .msg img, .msg video, .msg audio { max-width: 100%; }
+}
+@media (max-width: 760px) {
+  .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .login { height: 100%; overflow: auto; }
+}
